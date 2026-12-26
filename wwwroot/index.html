@@ -140,27 +140,55 @@
                 <h2 data-i18n="colorPalette">Renk Paleti</h2>
                 <button class="btn btn-sm btn-secondary" id="btn-save-color" data-i18n="saveColor">Rengi Kaydet</button>
               </div>
-              <div class="palette-pickers">
-                <div class="picker-col">
-                  <label data-i18n="primary">Ana Renk</label>
-                  <div class="color-chip">
-                    <input type="color" id="pk-primary" value="#ECA946" />
-                    <input type="text" id="hx-primary" maxlength="7" value="#ECA946" spellcheck="false" />
-                  </div>
+
+              <!-- Target slot pills: Primary / Secondary / Tertiary -->
+              <div class="color-target-tabs" id="color-target-tabs">
+                <button class="ctab active" data-slot="primary">
+                  <span class="ctab-dot" id="dot-primary"></span>
+                  <span data-i18n="primary">Ana Renk</span>
+                  <code id="code-primary">#ECA946</code>
+                </button>
+                <button class="ctab" data-slot="secondary">
+                  <span class="ctab-dot" id="dot-secondary"></span>
+                  <span data-i18n="secondary">İkincil</span>
+                  <code id="code-secondary">#5EC7D4</code>
+                </button>
+                <button class="ctab" data-slot="tertiary">
+                  <span class="ctab-dot" id="dot-tertiary"></span>
+                  <span data-i18n="tertiary">Üçüncül</span>
+                  <code id="code-tertiary">#EE8568</code>
+                </button>
+              </div>
+
+              <!-- Interactive Color Wheel + Detailed RGB/HSV/HEX Controls -->
+              <div class="wheel-studio">
+                <div class="wheel-wrap">
+                  <canvas id="colorWheel" width="196" height="196"></canvas>
+                  <div class="wheel-cursor" id="wheel-cursor"></div>
                 </div>
-                <div class="picker-col">
-                  <label data-i18n="secondary">İkincil</label>
-                  <div class="color-chip">
-                    <input type="color" id="pk-secondary" value="#5EC7D4" />
-                    <input type="text" id="hx-secondary" maxlength="7" value="#5EC7D4" spellcheck="false" />
+                <div class="color-detail-col">
+                  <div class="hex-bar">
+                    <span class="hex-preview" id="hex-preview"></span>
+                    <input type="text" id="hx-active" maxlength="7" value="#ECA946" spellcheck="false" />
+                    <input type="color" id="pk-active" value="#ECA946" title="Sistem Renk Seçici" />
                   </div>
-                </div>
-                <div class="picker-col">
-                  <label data-i18n="tertiary">Üçüncül</label>
-                  <div class="color-chip">
-                    <input type="color" id="pk-tertiary" value="#EE8568" />
-                    <input type="text" id="hx-tertiary" maxlength="7" value="#EE8568" spellcheck="false" />
+                  <div class="ch-slider">
+                    <div class="ch-head"><span>R</span><strong id="lbl-ch-r">236</strong></div>
+                    <input type="range" id="rng-ch-r" class="ch-r" min="0" max="255" value="236" />
                   </div>
+                  <div class="ch-slider">
+                    <div class="ch-head"><span>G</span><strong id="lbl-ch-g">169</strong></div>
+                    <input type="range" id="rng-ch-g" class="ch-g" min="0" max="255" value="169" />
+                  </div>
+                  <div class="ch-slider">
+                    <div class="ch-head"><span>B</span><strong id="lbl-ch-b">70</strong></div>
+                    <input type="range" id="rng-ch-b" class="ch-b" min="0" max="255" value="70" />
+                  </div>
+                  <div class="ch-slider">
+                    <div class="ch-head"><span data-i18n="colorToneVal">Ton / Parlaklık (V)</span><strong id="lbl-ch-v">93%</strong></div>
+                    <input type="range" id="rng-ch-v" min="5" max="100" value="93" />
+                  </div>
+                  <div class="hsv-readout" id="hsv-readout">H 36° · S 70% · V 93%</div>
                 </div>
               </div>
 
@@ -174,8 +202,8 @@
                   <input type="range" id="rng-speed" min="1" max="100" value="50" />
                 </div>
                 <div class="slider-item">
-                  <div class="slider-head"><span data-i18n="phaseSpread">Dalga Yayılımı</span><strong id="lbl-spread">35%</strong></div>
-                  <input type="range" id="rng-spread" min="0" max="100" value="35" />
+                  <div class="slider-head"><span data-i18n="phaseSpread">Dalga Yayılımı</span><strong id="lbl-spread">0%</strong></div>
+                  <input type="range" id="rng-spread" min="0" max="100" value="0" />
                 </div>
                 <div class="slider-item" id="kelvin-row">
                   <div class="slider-head"><span data-i18n="kelvin">Gün Işığı Sıcaklığı</span><strong id="lbl-kelvin">4200 K</strong></div>
@@ -418,6 +446,14 @@
               <button class="btn btn-sm btn-secondary" id="btn-admin-restart">UAC</button>
             </div>
             <div class="divider"></div>
+            <div class="setting-item">
+              <div>
+                <div class="setting-name" data-i18n="reopenWizard">Başlangıç Kurulum Sihirbazı</div>
+                <div class="sub" data-i18n="reopenWizardDesc">Cihaz ekleme ve ilk kurulum rehberini tekrar açar.</div>
+              </div>
+              <button class="btn btn-sm btn-secondary" id="btn-reopen-wizard" data-i18n="openWizardBtn">Sihirbazı Aç</button>
+            </div>
+            <div class="divider"></div>
             <div class="license-box" data-i18n="licenseNote">
               KromNod — Ticari kullanıma kapalıdır (Kişisel ve eğitim amaçlı kullanım).
             </div>
@@ -425,6 +461,103 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- First-Run Onboarding Intro Wizard -->
+  <div class="onboarding-backdrop" id="onboarding-overlay" hidden>
+    <div class="onboarding-card">
+      <div class="ob-header">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+              <path d="M21 9.5A9 9 0 1 0 21 18.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+              <circle cx="14" cy="14" r="2.8" fill="currentColor"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">KromNod</div>
+            <div class="brand-sub" data-i18n="obSubtitle">İLK KURULUM SİHİRBAZI</div>
+          </div>
+        </div>
+        <div class="ob-steps">
+          <span class="ob-step active" data-step="1">1</span>
+          <span class="ob-step" data-step="2">2</span>
+          <span class="ob-step" data-step="3">3</span>
+        </div>
+      </div>
+
+      <!-- Step 1: Welcome -->
+      <div class="ob-pane active" id="ob-step-1">
+        <h2 data-i18n="obWelcomeTitle">Tüm ışıklarını tek saatte senkronize et.</h2>
+        <p class="ob-desc" data-i18n="obWelcomeDesc">KromNod; PC anakart fanlarını, Bluetooth LE şerit LED'leri, Wi-Fi (WLED / Govee), OpenRGB ve USB şeritleri tek yerden yönetir.</p>
+        <div class="ob-safety">
+          <span class="badge-ok" data-i18n="readonlyBadge">SALT OKUNUR</span>
+          <span data-i18n="obSafetyNote">Hiçbir fan hızı, overclock veya BIOS ayarı değiştirilmez. MSI Center gibi programlarla çakışmaz.</span>
+        </div>
+        <div class="ob-lang-row">
+          <span data-i18n="language">Dil</span>
+          <div class="segmented">
+            <button id="ob-lang-tr" class="active">Türkçe</button>
+            <button id="ob-lang-en">English</button>
+          </div>
+        </div>
+        <div class="ob-footer">
+          <button class="btn btn-secondary" id="ob-skip" data-i18n="obSkip">Atla</button>
+          <button class="btn btn-primary" id="ob-start-scan" data-i18n="obStartScan">Cihazları Otomatik Tara →</button>
+        </div>
+      </div>
+
+      <!-- Step 2: Auto-Detected PC + BLE Devices -->
+      <div class="ob-pane" id="ob-step-2">
+        <h2 data-i18n="obDevicesTitle">PC Işıkları ve Şerit LED'leri Bağla</h2>
+        <div class="ob-group">
+          <div class="ob-group-head">
+            <strong data-i18n="obPcLights">PC Anakart &amp; Fan Işıkları</strong>
+            <span class="tag-pill" id="ob-board-name">PC</span>
+          </div>
+          <div class="ob-pc-status" id="ob-pc-status"></div>
+        </div>
+        <div class="ob-group">
+          <div class="ob-group-head">
+            <strong data-i18n="obBleLights">Bluetooth LE Şerit LED'ler</strong>
+            <button class="btn btn-sm btn-secondary" id="ob-rescan-ble" data-i18n="scanBle">BLE Tara (10s)</button>
+          </div>
+          <div class="ob-tip" data-i18n="obBleTip">İpucu: Şerit LED'in telefon uygulaması (Magic Lantern vb.) bağlıysa önce telefondan kapatın; BLE aynı anda 1 cihaza bağlanır.</div>
+          <div class="ob-ble-list" id="ob-ble-list"></div>
+        </div>
+        <div class="ob-footer">
+          <button class="btn btn-secondary" id="ob-back-1" data-i18n="obBack">← Geri</button>
+          <button class="btn btn-primary" id="ob-next-3" data-i18n="obNext">Devam Et →</button>
+        </div>
+      </div>
+
+      <!-- Step 3: Sync & Theme -->
+      <div class="ob-pane" id="ob-step-3">
+        <h2 data-i18n="obReadyTitle">Senkronizasyon ve Görünüm</h2>
+        <div class="setting-item">
+          <div>
+            <div class="setting-name" data-i18n="autoSyncToggle">Otomatik Gecikme Senkronu</div>
+            <div class="sub" data-i18n="obAutoSyncDesc">Bluetooth ve PC ışıkları arasındaki gecikmeyi otomatik ölçüp aynı anda yakar.</div>
+          </div>
+          <label class="switch-row"><input type="checkbox" id="ob-chk-autosync" checked /><span class="switch"></span></label>
+        </div>
+        <div class="divider"></div>
+        <div class="setting-item">
+          <div>
+            <div class="setting-name" data-i18n="autostart">Windows Açılışında Başlat</div>
+            <div class="sub" data-i18n="autostartDesc">Sistem tepsisinde sessizce başlar ve son profili uygular.</div>
+          </div>
+          <label class="switch-row"><input type="checkbox" id="ob-chk-autostart" /><span class="switch"></span></label>
+        </div>
+        <div class="divider"></div>
+        <div class="setting-label" data-i18n="accentTitle">Vurgu Rengi</div>
+        <div class="accent-grid" id="ob-accent-grid"></div>
+        <div class="ob-footer">
+          <button class="btn btn-secondary" id="ob-back-2" data-i18n="obBack">← Geri</button>
+          <button class="btn btn-primary" id="ob-finish" data-i18n="obFinish">Kurulumu Tamamla</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Modal -->

@@ -65,6 +65,7 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     {
         public Action Action = () => { };
         public ManualResetEventSlim Done = new(false);
+        public TaskCompletionSource<bool>? Tcs;
     }
 
     private readonly BlockingCollection<WorkItem> _queue = new();
@@ -144,27 +145,27 @@ public sealed class MsiMysticLightProvider : ILightingProvider
             }
 
             int rc = -999;
-            bool ok = RunOnSta(() =>
+            for (int attempt = 1; attempt <= 2; attempt++)
             {
-                rc = MLAPI_Initialize();
-                if (rc == MLAPI_OK)
+                bool ok = RunOnSta(() =>
                 {
-                    _sdkInitialized = true;
-                    _notifyDelegate = OnMsiNotify;
-                    try { MLAPI_MysticLightControlNotify(_notifyDelegate); } catch { }
-                    RefreshZonesUnsafe();
-                }
-            }, 4500);
+                    rc = MLAPI_Initialize();
+                    if (rc == MLAPI_OK)
+                    {
+                        _sdkInitialized = true;
+                        _notifyDelegate = OnMsiNotify;
+                        try { MLAPI_MysticLightControlNotify(_notifyDelegate); } catch { }
+                        RefreshZonesUnsafe();
+                    }
+                }, 7500);
 
-            if (!ok)
-            {
-                StatusMessage = "MSI SDK timed out (4.5s)";
-                Changed?.Invoke();
-                return false;
+                if (ok && rc == MLAPI_OK) break;
+                if (attempt < 2) Thread.Sleep(900);
             }
-            if (rc != MLAPI_OK)
+
+            if (!_sdkInitialized)
             {
-                StatusMessage = $"MSI SDK error ({rc})";
+                StatusMessage = rc == -999 ? "MSI SDK timed out (7.5s)" : $"MSI SDK error ({rc})";
                 Changed?.Invoke();
                 return false;
             }
@@ -260,13 +261,18 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         r = Math.Clamp(r, 0, 255); g = Math.Clamp(g, 0, 255); b = Math.Clamp(b, 0, 255);
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // Drain stale queued items if any so MSI always gets the freshest frame
-        while (_queue.Count > 1 && _queue.TryTake(out _)) { }
+        // Drain stale queued items safely, always completing their TCS so callers NEVER deadlock
+        while (_queue.Count > 1 && _queue.TryTake(out var stale))
+        {
+            stale.Tcs?.TrySetResult(false);
+            stale.Done.Set();
+        }
 
         try
         {
             _queue.Add(new WorkItem
             {
+                Tcs = tcs,
                 Action = () =>
                 {
                     if (!_sdkInitialized) { tcs.TrySetResult(false); return; }

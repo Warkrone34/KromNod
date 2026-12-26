@@ -289,6 +289,7 @@ public partial class MainWindow : Window
                     if (r.TryGetProperty("accentKey", out var ak)) _settings.State.AccentKey = ak.GetString() ?? "KEHRIBAR";
                     if (r.TryGetProperty("auraEnabled", out var au)) _settings.State.AuraEnabled = au.GetBoolean();
                     if (r.TryGetProperty("language", out var lg)) _settings.State.Language = lg.GetString() ?? "tr";
+                    if (r.TryGetProperty("onboardingCompleted", out var ob)) _settings.State.OnboardingCompleted = ob.GetBoolean();
                     _settings.Save();
                     PushState();
                     break;

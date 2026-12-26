@@ -298,7 +298,7 @@ public sealed class SyncEngineService : IDisposable
 
                 long tStart = _clock.ElapsedMilliseconds;
                 bool ok = false;
-                try { ok = await prov.SendColorAsync(dev, r, g, b, force); }
+                try { ok = await prov.SendColorAsync(dev, r, g, b, force).WaitAsync(TimeSpan.FromMilliseconds(600), ct); }
                 catch { ok = false; }
                 long tookMs = Math.Clamp(_clock.ElapsedMilliseconds - tStart, 2, 250);
 
@@ -472,10 +472,21 @@ public sealed class SyncEngineService : IDisposable
             _ => (c1.R, c1.G, c1.B)
         };
 
+        // Preserve hue ratio at low brightness on cheap RGB strips (avoid crushing minor channels to 0)
+        double sr = r * bright;
+        double sg = g * bright;
+        double sb = b * bright;
+        if (bright > 0.02 && bright < 0.45)
+        {
+            if (r > 15 && sr < 6) sr = 6;
+            if (g > 15 && sg < 6) sg = 6;
+            if (b > 15 && sb < 6) sb = 6;
+        }
+
         return (
-            Math.Clamp((int)Math.Round(r * bright), 0, 255),
-            Math.Clamp((int)Math.Round(g * bright), 0, 255),
-            Math.Clamp((int)Math.Round(b * bright), 0, 255)
+            Math.Clamp((int)Math.Round(sr), 0, 255),
+            Math.Clamp((int)Math.Round(sg), 0, 255),
+            Math.Clamp((int)Math.Round(sb), 0, 255)
         );
     }
 

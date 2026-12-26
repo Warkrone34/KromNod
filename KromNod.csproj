@@ -14,7 +14,7 @@
     <AssemblyName>KromNod</AssemblyName>
     <RootNamespace>KromNod</RootNamespace>
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
-    <Version>1.0.3</Version>
+    <Version>1.0.4</Version>
     <Product>KromNod</Product>
     <Description>Universal RGB Lighting Synchronization and Read-Only System Monitor</Description>
   </PropertyGroup>

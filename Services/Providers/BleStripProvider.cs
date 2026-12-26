@@ -262,6 +262,9 @@ public sealed class BleStripProvider : ILightingProvider
             device.Connected = true;
             device.StatusNote = conn.WriteNoResp ? "Connected (Fast)" : "Connected";
 
+            // Normalize hardware brightness to 100% on connect so mixed MELK/ELK strips match
+            _ = SendBrightnessAsync(device, 100);
+
             bleDev.ConnectionStatusChanged += (d, _) =>
             {
                 if (d.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
@@ -319,7 +322,8 @@ public sealed class BleStripProvider : ILightingProvider
             return false;
         }
 
-        await conn.Gate.WaitAsync();
+        if (!await conn.Gate.WaitAsync(350))
+            return false;
         try
         {
             if (!conn.Connected || conn.WriteChar == null) return false;
@@ -327,7 +331,7 @@ public sealed class BleStripProvider : ILightingProvider
                 ? GattWriteOption.WriteWithoutResponse
                 : GattWriteOption.WriteWithResponse;
 
-            var status = await conn.WriteChar.WriteValueAsync(packet.AsBuffer(), opt);
+            var status = await conn.WriteChar.WriteValueAsync(packet.AsBuffer(), opt).AsTask().WaitAsync(TimeSpan.FromMilliseconds(350));
             if (status != GattCommunicationStatus.Success)
             {
                 conn.Connected = false;
@@ -336,6 +340,11 @@ public sealed class BleStripProvider : ILightingProvider
                 return false;
             }
             return true;
+        }
+        catch (TimeoutException)
+        {
+            // Transient radio stall — drop frame without disconnecting or deadlocking
+            return false;
         }
         catch
         {
@@ -348,6 +357,18 @@ public sealed class BleStripProvider : ILightingProvider
         {
             conn.Gate.Release();
         }
+    }
+
+    public Task<bool> SendBrightnessAsync(UniversalLightDevice device, int percent)
+    {
+        byte p = (byte)Math.Clamp(percent, 0, 100);
+        byte[] cmd = device.Protocol switch
+        {
+            "ble_melk" => new byte[] { 0x7E, 0x04, 0x01, p, 0xFF, 0xFF, 0xFF, 0x00, 0xEF },
+            "ble_elk" => new byte[] { 0x7E, 0x00, 0x01, p, 0xFF, 0xFF, 0x00, 0x00, 0xEF },
+            _ => Array.Empty<byte>()
+        };
+        return cmd.Length > 0 ? SendPacketAsync(device, cmd) : Task.FromResult(true);
     }
 
     public Task<bool> SendColorAsync(UniversalLightDevice device, int r, int g, int b, bool force = false)

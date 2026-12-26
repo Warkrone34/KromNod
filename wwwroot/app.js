@@ -1,10 +1,17 @@
 let serverData = null;
 let previewMode = new URLSearchParams(location.search).get("preview") === "1";
+let previewOnboarding = new URLSearchParams(location.search).get("onboarding") === "1";
 let currentView = new URLSearchParams(location.search).get("tab") || "lighting";
 let latestHistory = [];
 let modalResolve = null;
 let toastTimer = null;
 let auraEnabled = true;
+let activeColorSlot = "primary"; // primary | secondary | tertiary
+let wheelVal = 1.0; // HSV V (0.05..1.0)
+let obStep = 1;
+let obManuallyOpened = false;
+
+const COLOR_USING_EFFECTS = new Set(["static", "breathing", "dual_fade", "tri_palette", "comet", "twinkle", "heartbeat", "strobe", "audio_pulse"]);
 
 function send(msg) {
   if (previewMode) return;
@@ -106,12 +113,15 @@ function renderAll() {
   document.getElementById("pc-guide-bar").hidden = previewMode || needMsiAdmin || hasPcLight;
   document.getElementById("btn-power").classList.toggle("on", !!g.power);
 
-  document.getElementById("pk-primary").value = g.primaryHex;
-  document.getElementById("hx-primary").value = g.primaryHex;
-  document.getElementById("pk-secondary").value = g.secondaryHex;
-  document.getElementById("hx-secondary").value = g.secondaryHex;
-  document.getElementById("pk-tertiary").value = g.tertiaryHex;
-  document.getElementById("hx-tertiary").value = g.tertiaryHex;
+  document.getElementById("dot-primary").style.background = g.primaryHex;
+  document.getElementById("code-primary").textContent = g.primaryHex;
+  document.getElementById("dot-secondary").style.background = g.secondaryHex;
+  document.getElementById("code-secondary").textContent = g.secondaryHex;
+  document.getElementById("dot-tertiary").style.background = g.tertiaryHex;
+  document.getElementById("code-tertiary").textContent = g.tertiaryHex;
+  document.querySelectorAll(".ctab").forEach(b => b.classList.toggle("active", b.dataset.slot === activeColorSlot));
+  syncColorStudioFromHex(g[activeColorSlot + "Hex"] || g.primaryHex);
+
   document.getElementById("rng-brightness").value = g.brightness;
   document.getElementById("lbl-brightness").textContent = `${g.brightness}%`;
   document.getElementById("rng-speed").value = g.speed;
@@ -142,8 +152,7 @@ function renderAll() {
     el.innerHTML = `<div class="sw-dot" style="background:${c.hex}"></div><div class="sw-name">${esc(c.name)}</div><button class="del-x">×</button>`;
     el.onclick = e => {
       if (e.target.classList.contains("del-x")) return;
-      g.primaryHex = c.hex; g.power = true; renderAll();
-      send({ action: "updateLighting", deviceId: "all", primaryHex: c.hex, power: true });
+      applyColorToActiveSlot(c.hex, true);
     };
     el.querySelector(".del-x").onclick = e => { e.stopPropagation(); send({ action: "deleteColor", id: c.id }); };
     swGrid.appendChild(el);
@@ -272,6 +281,190 @@ function renderAll() {
       send({ action: "setUiPrefs", accentKey: a.key });
     };
     accGrid.appendChild(b);
+  }
+  renderOnboarding();
+}
+
+// ---------- Interactive Color Wheel + RGB/HSV Studio ----------
+function hexToRgb(hex) {
+  const s = (hex || "#ECA946").replace("#", "");
+  return [parseInt(s.slice(0,2),16)||0, parseInt(s.slice(2,4),16)||0, parseInt(s.slice(4,6),16)||0];
+}
+function rgbToHex(r, g, b) {
+  return "#" + [r,g,b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2,"0")).join("").toUpperCase();
+}
+function rgbToHsv(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max - min;
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = 60 * (((g - b) / d) % 6);
+    else if (max === g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+  }
+  if (h < 0) h += 360;
+  return [h, max === 0 ? 0 : d / max, max];
+}
+function hsvToRgb(h, s, v) {
+  h = ((h % 360) + 360) % 360;
+  const c = v * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+  let r=0, g=0, b=0;
+  if (h < 60) [r,g,b] = [c,x,0];
+  else if (h < 120) [r,g,b] = [x,c,0];
+  else if (h < 180) [r,g,b] = [0,c,x];
+  else if (h < 240) [r,g,b] = [0,x,c];
+  else if (h < 300) [r,g,b] = [x,0,c];
+  else [r,g,b] = [c,0,x];
+  return [Math.round((r+m)*255), Math.round((g+m)*255), Math.round((b+m)*255)];
+}
+
+let wheelDrawn = false;
+function drawColorWheel() {
+  const cv = document.getElementById("colorWheel");
+  if (!cv || wheelDrawn) return;
+  const ctx = cv.getContext("2d");
+  const w = cv.width, h = cv.height, cx = w / 2, cy = h / 2, rad = cx - 1;
+  const img = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = x - cx, dy = y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= rad) {
+        let ang = Math.atan2(dy, dx) * (180 / Math.PI);
+        if (ang < 0) ang += 360;
+        const sat = Math.min(1, dist / rad);
+        const [r, g, b] = hsvToRgb(ang, sat, 1);
+        const idx = (y * w + x) * 4;
+        img.data[idx] = r; img.data[idx+1] = g; img.data[idx+2] = b;
+        img.data[idx+3] = dist > rad - 1.2 ? Math.round(Math.max(0, (rad - dist) / 1.2) * 255) : 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  wheelDrawn = true;
+}
+
+function syncColorStudioFromHex(hex) {
+  drawColorWheel();
+  const [r, g, b] = hexToRgb(hex);
+  const [h, s, v] = rgbToHsv(r, g, b);
+  wheelVal = Math.max(0.05, v);
+
+  document.getElementById("hex-preview").style.background = hex;
+  document.getElementById("hx-active").value = hex;
+  document.getElementById("pk-active").value = hex;
+  document.getElementById("rng-ch-r").value = r;
+  document.getElementById("lbl-ch-r").textContent = r;
+  document.getElementById("rng-ch-g").value = g;
+  document.getElementById("lbl-ch-g").textContent = g;
+  document.getElementById("rng-ch-b").value = b;
+  document.getElementById("lbl-ch-b").textContent = b;
+  document.getElementById("rng-ch-v").value = Math.round(wheelVal * 100);
+  document.getElementById("lbl-ch-v").textContent = `${Math.round(wheelVal * 100)}%`;
+  document.getElementById("hsv-readout").textContent = `H ${Math.round(h)}° · S ${Math.round(s * 100)}% · V ${Math.round(v * 100)}%`;
+
+  const cur = document.getElementById("wheel-cursor");
+  if (cur) {
+    const rad = 91 * s;
+    const angle = h * (Math.PI / 180);
+    cur.style.left = `${92 + rad * Math.cos(angle)}px`;
+    cur.style.top = `${92 + rad * Math.sin(angle)}px`;
+    cur.style.background = hex;
+  }
+}
+
+function applyColorToActiveSlot(hex, immediate = false) {
+  if (!serverData) return;
+  hex = hex.toUpperCase();
+  const g = serverData.appState.globalState;
+  const field = activeColorSlot + "Hex";
+  g[field] = hex;
+  g.power = true;
+
+  // If currently on an effect that ignores primary color, switch cleanly to static so single color works immediately!
+  let switchToStatic = false;
+  if (activeColorSlot === "primary" && !COLOR_USING_EFFECTS.has(g.effect)) {
+    g.effect = "static";
+    switchToStatic = true;
+  }
+
+  document.getElementById("dot-" + activeColorSlot).style.background = hex;
+  document.getElementById("code-" + activeColorSlot).textContent = hex;
+  syncColorStudioFromHex(hex);
+  if (switchToStatic) renderAll();
+
+  const payload = { action: "updateLighting", deviceId: "all", power: true };
+  payload[field] = hex;
+  if (switchToStatic) payload.effect = "static";
+
+  if (immediate) {
+    clearTimeout(deb);
+    send(payload);
+  } else {
+    clearTimeout(deb);
+    deb = setTimeout(() => send(payload), 40);
+  }
+}
+
+// ---------- First-Run Onboarding Intro Wizard ----------
+function setObStep(step) {
+  obStep = step;
+  document.querySelectorAll(".ob-step").forEach(el => el.classList.toggle("active", +el.dataset.step === step));
+  document.querySelectorAll(".ob-pane").forEach(el => el.classList.toggle("active", el.id === "ob-step-" + step));
+}
+
+function renderOnboarding() {
+  if (!serverData) return;
+  const app = serverData.appState;
+  const overlay = document.getElementById("onboarding-overlay");
+  const shouldShow = previewOnboarding || obManuallyOpened || (!previewMode && !app.onboardingCompleted && (app.devices || []).length === 0);
+  overlay.hidden = !shouldShow;
+  if (!shouldShow) return;
+
+  document.getElementById("ob-lang-tr").classList.toggle("active", lang() === "tr");
+  document.getElementById("ob-lang-en").classList.toggle("active", lang() === "en");
+  document.getElementById("ob-chk-autosync").checked = app.autoSync !== false;
+  document.getElementById("ob-chk-autostart").checked = !!app.autostartEnabled;
+
+  const pc = serverData.pcInfo || {};
+  document.getElementById("ob-board-name").textContent = pc.motherboardModel || "PC";
+  const msi = serverData.providers?.msi || {};
+  const hasPc = (app.devices || []).some(d => d.protocol === "msi" || d.protocol === "openrgb" || d.protocol === "razer");
+  const pcBox = document.getElementById("ob-pc-status");
+  if (hasPc) {
+    pcBox.innerHTML = `<span style="color:var(--ok);font-weight:600;">✓ ${lang()==="en"?"PC lights connected":"PC ışıkları bağlandı"}</span>`;
+  } else if (msi.dllPresent && !serverData.isElevated) {
+    pcBox.innerHTML = `<span>${t("msiNeedAdmin")}</span><button class="btn btn-sm btn-primary" id="ob-btn-uac">${t("msiEnableAdmin")}</button>`;
+    pcBox.querySelector("#ob-btn-uac").onclick = () => send({ action: "restartAsAdmin" });
+  } else {
+    pcBox.innerHTML = `<span>${t("pcGuideText")}</span><button class="btn btn-sm btn-secondary" id="ob-btn-orgb">${t("connectOpenRgb")}</button>`;
+    pcBox.querySelector("#ob-btn-orgb").onclick = () => send({ action: "connectOpenRgb", host: "127.0.0.1", port: 6742 });
+  }
+
+  const bleList = document.getElementById("ob-ble-list");
+  const found = serverData.bleDiscovered || [];
+  if (found.length === 0) {
+    bleList.innerHTML = `<div class="empty">${serverData.bleScanning ? (lang()==="en"?"Scanning Bluetooth LE...":"Bluetooth LE taranıyor...") : t("noBleFound")}</div>`;
+  } else {
+    bleList.innerHTML = "";
+    for (const b of found) {
+      const already = (app.devices || []).some(d => d.address.toUpperCase() === b.macDisplay.toUpperCase());
+      const row = document.createElement("div");
+      row.className = "ble-row";
+      row.innerHTML = `<span><strong>${esc(b.name)}</strong> · ${esc(b.macDisplay)} · ${b.rssi} dBm</span><button class="btn btn-sm ${already?"btn-secondary":"btn-primary"}" ${already?"disabled":""}>${already ? "✓" : t("addBtn")}</button>`;
+      if (!already) row.querySelector("button").onclick = () => send({ action: "addDevice", name: b.name, protocol: b.suggestedProtocol, address: b.macDisplay, ledCount: 30 });
+      bleList.appendChild(row);
+    }
+  }
+
+  const obAcc = document.getElementById("ob-accent-grid");
+  obAcc.innerHTML = "";
+  for (const a of ACCENTS) {
+    const b = document.createElement("button");
+    b.className = "accent-btn" + (app.accentKey === a.key ? " active" : "");
+    b.innerHTML = `<span class="acc-dot" style="background:${a.dark}"></span><span>${lang() === "en" ? a.en : a.tr}</span>`;
+    b.onclick = () => { app.accentKey = a.key; renderAll(); send({ action: "setUiPrefs", accentKey: a.key }); };
+    obAcc.appendChild(b);
   }
 }
 
@@ -416,11 +609,69 @@ function pushLight(field, val) {
   clearTimeout(deb);
   deb = setTimeout(() => { const m = { action: "updateLighting", deviceId: "all", power: true }; m[field] = val; send(m); }, 40);
 }
-["primary","secondary","tertiary"].forEach(k => {
-  const f = k + "Hex";
-  document.getElementById("pk-" + k).oninput = e => { const v = e.target.value.toUpperCase(); document.getElementById("hx-" + k).value = v; pushLight(f, v); };
-  document.getElementById("hx-" + k).onchange = e => { const v = e.target.value.trim().toUpperCase(); if (/^#[0-9A-F]{6}$/.test(v)) { document.getElementById("pk-" + k).value = v; pushLight(f, v); } };
+// Color Studio & Interactive Color Wheel bindings
+document.querySelectorAll(".ctab").forEach(btn => {
+  btn.onclick = () => {
+    activeColorSlot = btn.dataset.slot;
+    renderAll();
+  };
 });
+
+(function initWheelEvents() {
+  const cv = document.getElementById("colorWheel");
+  if (!cv) return;
+  let dragging = false;
+  function pickAt(e) {
+    const rect = cv.getBoundingClientRect();
+    const cx = rect.width / 2, cy = rect.height / 2;
+    const dx = e.clientX - rect.left - cx;
+    const dy = e.clientY - rect.top - cy;
+    const dist = Math.min(cx - 1, Math.hypot(dx, dy));
+    let ang = Math.atan2(dy, dx) * (180 / Math.PI);
+    if (ang < 0) ang += 360;
+    const sat = Math.max(0, Math.min(1, dist / (cx - 1)));
+    const [r, g, b] = hsvToRgb(ang, sat, Math.max(0.1, wheelVal));
+    applyColorToActiveSlot(rgbToHex(r, g, b), false);
+  }
+  cv.addEventListener("pointerdown", e => { dragging = true; cv.setPointerCapture(e.pointerId); pickAt(e); });
+  cv.addEventListener("pointermove", e => { if (dragging) pickAt(e); });
+  cv.addEventListener("pointerup", e => { if (dragging) { dragging = false; pickAt(e); } });
+})();
+
+["r","g","b"].forEach(ch => {
+  document.getElementById("rng-ch-" + ch).oninput = () => {
+    const r = +document.getElementById("rng-ch-r").value;
+    const g = +document.getElementById("rng-ch-g").value;
+    const b = +document.getElementById("rng-ch-b").value;
+    applyColorToActiveSlot(rgbToHex(r, g, b), false);
+  };
+});
+document.getElementById("rng-ch-v").oninput = e => {
+  wheelVal = Math.max(0.05, +e.target.value / 100);
+  const [r, g, b] = hexToRgb(document.getElementById("hx-active").value);
+  const [h, s] = rgbToHsv(r, g, b);
+  const [nr, ng, nb] = hsvToRgb(h, s, wheelVal);
+  applyColorToActiveSlot(rgbToHex(nr, ng, nb), false);
+};
+document.getElementById("pk-active").oninput = e => applyColorToActiveSlot(e.target.value, false);
+document.getElementById("hx-active").onchange = e => {
+  const v = e.target.value.trim().toUpperCase();
+  if (/^#[0-9A-F]{6}$/.test(v)) applyColorToActiveSlot(v, true);
+};
+
+// Onboarding wizard buttons
+document.getElementById("ob-lang-tr").onclick = () => { if (serverData) { serverData.appState.language = "tr"; renderAll(); } send({ action: "setUiPrefs", language: "tr" }); };
+document.getElementById("ob-lang-en").onclick = () => { if (serverData) { serverData.appState.language = "en"; renderAll(); } send({ action: "setUiPrefs", language: "en" }); };
+document.getElementById("ob-skip").onclick = () => { obManuallyOpened = false; previewOnboarding = false; if (serverData) serverData.appState.onboardingCompleted = true; renderAll(); send({ action: "setUiPrefs", onboardingCompleted: true }); };
+document.getElementById("ob-start-scan").onclick = () => { setObStep(2); send({ action: "autoDetectPc" }); send({ action: "bleScan" }); };
+document.getElementById("ob-rescan-ble").onclick = () => send({ action: "bleScan" });
+document.getElementById("ob-back-1").onclick = () => setObStep(1);
+document.getElementById("ob-next-3").onclick = () => setObStep(3);
+document.getElementById("ob-back-2").onclick = () => setObStep(2);
+document.getElementById("ob-chk-autosync").onchange = e => { if (serverData) serverData.appState.autoSync = e.target.checked; send({ action: "setAutoSync", autoSync: e.target.checked }); };
+document.getElementById("ob-chk-autostart").onchange = e => send({ action: "setAutostart", enabled: e.target.checked });
+document.getElementById("ob-finish").onclick = () => { obManuallyOpened = false; previewOnboarding = false; if (serverData) serverData.appState.onboardingCompleted = true; renderAll(); send({ action: "setUiPrefs", onboardingCompleted: true }); };
+document.getElementById("btn-reopen-wizard").onclick = () => { obManuallyOpened = true; setObStep(1); renderAll(); };
 document.getElementById("rng-brightness").oninput = e => { document.getElementById("lbl-brightness").textContent = `${e.target.value}%`; pushLight("brightness", +e.target.value); };
 document.getElementById("rng-speed").oninput = e => { document.getElementById("lbl-speed").textContent = `${e.target.value}%`; pushLight("speed", +e.target.value); };
 document.getElementById("rng-spread").oninput = e => { document.getElementById("lbl-spread").textContent = `${e.target.value}%`; pushLight("waveSpread", +e.target.value); };

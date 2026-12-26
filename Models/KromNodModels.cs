@@ -111,6 +111,7 @@ public sealed class AppState
     public bool AuraEnabled { get; set; } = true;
     public string Language { get; set; } = "tr";        // tr | en
     public bool AutostartEnabled { get; set; } = false;
+    public bool OnboardingCompleted { get; set; } = false;
     public bool SyncAll { get; set; } = true;
     public bool AutoSync { get; set; } = true;
     public string ActivePresetId { get; set; } = "pre-amber-flow";
