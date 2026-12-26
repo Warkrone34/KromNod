@@ -56,12 +56,24 @@ KromNod unifies Bluetooth LE LED strips, Wi-Fi smart lights, USB serial controll
 
 ---
 
+## Download & Easy Install / Kolay Kurulum
+
+1. **Setup Wizard (Recommended):** Download **`KromNod-Setup-x.x.x.exe`** from [Releases](https://github.com/Warkrone34/KromNod/releases) and follow the Turkish/English wizard.
+2. **Portable ZIP:** Extract **`KromNod-Portable-x.x.x-win-x64.zip`** and run `KromNod.exe` directly — or double-click **`Install.cmd`** to add shortcuts and an uninstall entry.
+3. **Full Guide (TR & EN):** Step-by-step device pairing, BLE tips, sync calibration, HWiNFO64 fan RPM setup, and troubleshooting → **[docs/GUIDE.md](docs/GUIDE.md)**
+
+> No separate .NET runtime is needed. Everything is self-contained for Windows 10/11 (x64).
+
+---
+
 ## Build from Source (Windows x64)
 
 Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) and Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
 
 ```powershell
-dotnet publish KromNod.csproj -c Release -r win-x64 --self-contained true -o dist
+# Build self-contained binary, portable ZIP, SHA256SUMS.txt
+# (and Inno Setup EXE automatically if ISCC.exe is installed)
+.\installer\build-release.ps1 -Version 1.0.0
 ```
 
 ### Optional: MSI Mystic Light SDK Integration
