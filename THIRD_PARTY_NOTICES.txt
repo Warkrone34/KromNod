@@ -1,0 +1,29 @@
+KromNod — Third-Party Software Notices
+======================================
+
+KromNod uses and bundles the following third-party open-source and SDK
+components in its self-contained Windows distribution. All rights and
+trademarks remain with their respective owners.
+
+1. .NET Runtime & Libraries (System.Management, System.IO.Ports)
+   Copyright (c) .NET Foundation and Contributors
+   License: MIT License
+   Source: https://github.com/dotnet/runtime
+
+2. Microsoft.Web.WebView2
+   Copyright (c) Microsoft Corporation
+   License: Microsoft WebView2 SDK License / BSD-3-Clause
+   Source: https://www.nuget.org/packages/Microsoft.Web.WebView2
+
+3. NAudio
+   Copyright (c) 2020 Mark Heath
+   License: MIT License
+   Source: https://github.com/naudio/NAudio
+
+Optional Runtime Integrations (NOT bundled in this repository):
+- MSI Mystic Light SDK (MysticLight_SDK_x64.dll) is proprietary software by
+  Micro-Star International Co., Ltd. and is not redistributed with KromNod.
+- NVIDIA Management Library (nvml.dll) is loaded only if already installed
+  with the user's official NVIDIA graphics driver (read-only queries only).
+- HWiNFO64 Shared Memory is accessed strictly in read-only mode when running
+  separately on the user's system.

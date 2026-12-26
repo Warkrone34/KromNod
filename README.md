@@ -100,3 +100,12 @@ Proprietary third-party binaries are **not** included in this repository. To ena
 
 ## Privacy & Local Storage
 KromNod operates locally with no analytics, telemetry, ads, or user accounts. Preferences, presets, and configured device addresses are stored solely on your machine in `%APPDATA%\KromNod\state.json`.
+
+---
+
+## Hardware Safety & Trademark Notice / Donanım Güvenliği ve Marka Bildirimi
+
+- **Read-Only Hardware Monitoring:** KromNod **never** modifies fan speeds, fan curves, clock frequencies (overclocking), voltages, or power limits. It contains zero kernel drivers (`WinRing0` is not used) and only queries read-only sensor APIs (`nvmlDeviceGet*`, Windows `PerformanceCounter`, and optional read-only HWiNFO64 shared memory).
+- **Donanım Güvenliği:** KromNod hiçbir zaman fan hızlarını, fan eğrilerini, saat frekanslarını (overclock), voltajları veya güç limitlerini **değiştirmez**. Çekirdek sürücüsü içermez; yalnızca ışık senkronizasyonu ve salt okunur sıcaklık/fan izleme yapar.
+- **Trademarks:** MSI, Mystic Light, Razer, Chroma, OpenRGB, WLED, Govee, ASUS, Corsair, Logitech, NVIDIA, HWiNFO, and Windows are trademarks of their respective owners. KromNod is an independent project and is not affiliated with, endorsed by, or sponsored by any of these companies.
+- **Third-Party Components:** See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for open-source and SDK attributions.

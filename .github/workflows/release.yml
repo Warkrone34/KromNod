@@ -37,10 +37,18 @@ jobs:
           }
           "VERSION=$v" >> $env:GITHUB_OUTPUT
 
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
       - name: Publish self-contained win-x64 & build installer
         shell: pwsh
         run: |
-          .\installer\build-release.ps1 -Version "${{ steps.ver.outputs.VERSION }}"
+          .\installer\build-release.ps1 -Version "${{ steps.ver.outputs.VERSION }}" -RequireInstaller
 
       - name: Upload GitHub Release assets
         uses: softprops/action-gh-release@v2

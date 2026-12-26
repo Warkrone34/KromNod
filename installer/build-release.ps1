@@ -1,5 +1,6 @@
 param(
-    [string]$Version = "1.0.0"
+    [string]$Version = "1.0.0",
+    [switch]$RequireInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,6 +25,7 @@ Copy-Item (Join-Path $RepoRoot "installer\Install.cmd") $Dist -Force
 Copy-Item (Join-Path $RepoRoot "installer\Install-KromNod.ps1") $Dist -Force
 Copy-Item (Join-Path $RepoRoot "installer\Uninstall-KromNod.ps1") $Dist -Force
 Copy-Item (Join-Path $RepoRoot "LICENSE") $Dist -Force
+Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.txt") $Dist -Force
 Copy-Item (Join-Path $RepoRoot "README.md") $Dist -Force
 $distDocs = Join-Path $Dist "docs"
 New-Item -ItemType Directory -Path $distDocs -Force | Out-Null
@@ -53,6 +55,9 @@ if ($Iscc) {
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed." }
     Write-Host "Created Inno Setup installer in $Releases" -ForegroundColor Green
 } else {
+    if ($RequireInstaller) {
+        throw "Inno Setup 6 (ISCC.exe) is required but was not found."
+    }
     Write-Host "Note: Inno Setup 6 (ISCC.exe) not installed locally. Portable ZIP (with 1-click Install.cmd) is ready, and GitHub Actions (.github/workflows/release.yml) compiles KromNod-Setup-$Version.exe automatically on tag push." -ForegroundColor Yellow
 }
 
