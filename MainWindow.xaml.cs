@@ -1,0 +1,562 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Forms;
+using System.Windows.Interop;
+using KromNod.Models;
+using KromNod.Services;
+using KromNod.Services.Providers;
+using Microsoft.Web.WebView2.Core;
+
+namespace KromNod;
+
+public partial class MainWindow : Window
+{
+    private readonly SettingsStoreService _settings;
+    private readonly BleStripProvider _ble;
+    private readonly OpenRgbProvider _openRgb;
+    private readonly WledLanProvider _wled;
+    private readonly GoveeLanProvider _govee;
+    private readonly SerialAdalightProvider _serial;
+    private readonly RazerChromaProvider _razer;
+    private readonly MsiMysticLightProvider _msi;
+    private readonly HardwareMonitorService _monitor;
+    private readonly SyncEngineService _sync;
+
+    private readonly JsonSerializerOptions _jsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private NotifyIcon? _trayIcon;
+    private ToolStripMenuItem? _presetsMenu;
+    private System.Drawing.Icon? _icon;
+    private bool _webReady;
+    private bool _forceExit;
+    private DateTime _lastFramePushUtc = DateTime.MinValue;
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public MainWindow(
+        SettingsStoreService settings,
+        BleStripProvider ble,
+        OpenRgbProvider openRgb,
+        WledLanProvider wled,
+        GoveeLanProvider govee,
+        SerialAdalightProvider serial,
+        RazerChromaProvider razer,
+        MsiMysticLightProvider msi,
+        HardwareMonitorService monitor,
+        SyncEngineService sync,
+        bool startMinimized)
+    {
+        InitializeComponent();
+
+        _settings = settings;
+        _ble = ble;
+        _openRgb = openRgb;
+        _wled = wled;
+        _govee = govee;
+        _serial = serial;
+        _razer = razer;
+        _msi = msi;
+        _monitor = monitor;
+        _sync = sync;
+
+        SetupTray();
+        SourceInitialized += (_, _) => ApplyWindowTheme();
+        Closing += (_, e) => { if (!_forceExit) { e.Cancel = true; Hide(); } };
+
+        _ble.Changed += PushState;
+        _openRgb.Changed += PushState;
+        _razer.Changed += PushState;
+        _msi.Changed += PushState;
+        _monitor.Updated += snap => { if (_webReady && IsVisible) PushTelemetry(snap); };
+        _sync.FramePublished += OnLiveFrames;
+
+        _ = InitWebViewAsync();
+        if (startMinimized) Hide();
+    }
+
+    private void ApplyWindowTheme()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            int dark = _settings.State.ThemeMode == "light" ? 0 : 1;
+            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+        }
+        catch { }
+    }
+
+    private void SetupTray()
+    {
+        _icon = BuildTrayIcon();
+        _presetsMenu = new ToolStripMenuItem(_settings.State.Language == "en" ? "Presets" : "Profiller");
+        RebuildPresetMenu();
+
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("KromNod", null, (_, _) => RestoreFromTray());
+        menu.Items.Add(_presetsMenu);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_settings.State.Language == "en" ? "All Lights Off" : "Tüm Işıkları Kapat", null, (_, _) => { _sync.TurnAllOff(); PushState(); });
+        menu.Items.Add(_settings.State.Language == "en" ? "Exit" : "Çıkış", null, (_, _) =>
+        {
+            _forceExit = true;
+            (System.Windows.Application.Current as App)?.ExitApplication();
+        });
+
+        _trayIcon = new NotifyIcon { Icon = _icon, Text = "KromNod", Visible = true, ContextMenuStrip = menu };
+        _trayIcon.DoubleClick += (_, _) => RestoreFromTray();
+    }
+
+    private void RebuildPresetMenu()
+    {
+        if (_presetsMenu == null) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            _presetsMenu.DropDownItems.Clear();
+            foreach (var p in _settings.State.Presets.Take(10))
+            {
+                var id = p.Id;
+                _presetsMenu.DropDownItems.Add(p.Name, null, (_, _) => { ApplyPreset(id); PushState(); });
+            }
+        });
+    }
+
+    private static System.Drawing.Icon BuildTrayIcon()
+    {
+        using var bmp = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            using var bg = new SolidBrush(Color.FromArgb(17, 17, 19));
+            g.FillEllipse(bg, 1, 1, 30, 30);
+            using var ring = new Pen(Color.FromArgb(236, 169, 70), 2.8f);
+            g.DrawArc(ring, 6, 6, 20, 20, -40, 250);
+            using var rim = new Pen(Color.FromArgb(245, 244, 242), 2.4f);
+            g.DrawArc(rim, 6, 6, 20, 20, 222, 85);
+            using var core = new SolidBrush(Color.FromArgb(236, 169, 70));
+            g.FillEllipse(core, 13, 13, 6, 6);
+        }
+        return System.Drawing.Icon.FromHandle(bmp.GetHicon());
+    }
+
+    public void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    public void DisposeTray()
+    {
+        try
+        {
+            if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
+            _icon?.Dispose();
+        }
+        catch { }
+    }
+
+    private async Task InitWebViewAsync()
+    {
+        try
+        {
+            string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KromNod", "WebView2");
+            var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+            await WebView.EnsureCoreWebView2Async(env);
+
+            string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+            WebView.CoreWebView2.SetVirtualHostNameToFolderMapping("kromnod.local", wwwroot, CoreWebView2HostResourceAccessKind.Allow);
+            WebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+            WebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            WebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+
+            WebView.CoreWebView2.WebMessageReceived += OnWebMessage;
+            WebView.CoreWebView2.NavigationCompleted += (_, _) =>
+            {
+                _webReady = true;
+                PushState();
+                PushTelemetry(_monitor.Latest);
+            };
+            WebView.Source = new Uri("https://kromnod.local/index.html");
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"WebView2 init failed:\n{ex.Message}", "KromNod", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void Post(object payload)
+    {
+        if (!_webReady) return;
+        try
+        {
+            var json = JsonSerializer.Serialize(payload, _jsonOpts);
+            Dispatcher.BeginInvoke(() =>
+            {
+                try { if (_webReady && WebView.CoreWebView2 != null) WebView.CoreWebView2.PostWebMessageAsJson(json); }
+                catch { }
+            });
+        }
+        catch { }
+    }
+
+    private void OnLiveFrames(List<LiveDeviceFrame> frames)
+    {
+        if (!_webReady || !IsVisible) return;
+        if ((DateTime.UtcNow - _lastFramePushUtc).TotalMilliseconds < 65) return;
+        _lastFramePushUtc = DateTime.UtcNow;
+        Post(new { type = "frames", data = frames });
+    }
+
+    public void PushState()
+    {
+        RebuildPresetMenu();
+        Post(new
+        {
+            type = "state",
+            data = new
+            {
+                appState = _settings.State,
+                isElevated = _monitor.IsElevated,
+                bleScanning = _ble.IsScanning,
+                bleDiscovered = _ble.GetDiscovered(),
+                serialPorts = SerialAdalightProvider.ListAvailablePorts(),
+                providers = new
+                {
+                    openrgb = new { connected = _openRgb.Connected, message = _openRgb.StatusMessage },
+                    razer = new { connected = _razer.Connected, message = _razer.StatusMessage },
+                    msi = new { dllPresent = _msi.DllPresent, connected = _msi.Connected, paused = _msi.PausedByMsi, message = _msi.StatusMessage }
+                }
+            }
+        });
+    }
+
+    private void PushTelemetry(TelemetrySnapshot snap) =>
+        Post(new { type = "telemetry", data = snap, history = _monitor.GetHistory() });
+
+    private void ApplyPreset(string id)
+    {
+        var p = _settings.State.Presets.FirstOrDefault(x => x.Id == id);
+        if (p == null) return;
+        _settings.State.ActivePresetId = p.Id;
+        ApplyParams(_settings.State.GlobalState, p);
+        if (_settings.State.SyncAll)
+            foreach (var d in _settings.State.Devices) ApplyParams(d.State, p);
+        _settings.Save();
+        _sync.ForceSyncNow();
+    }
+
+    private static void ApplyParams(LightingParams dst, ScenePreset p)
+    {
+        dst.Power = true;
+        dst.Effect = p.Effect;
+        dst.PrimaryHex = p.PrimaryHex;
+        dst.SecondaryHex = p.SecondaryHex;
+        dst.TertiaryHex = p.TertiaryHex;
+        dst.Brightness = p.Brightness;
+        dst.Speed = p.Speed;
+        dst.WaveSpread = p.WaveSpread;
+        dst.Kelvin = p.Kelvin;
+    }
+
+    private async void OnWebMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var r = doc.RootElement;
+            string act = r.TryGetProperty("action", out var a) ? a.GetString() ?? "" : "";
+
+            switch (act)
+            {
+                case "getState":
+                    PushState();
+                    PushTelemetry(_monitor.Latest);
+                    break;
+
+                case "setUiPrefs":
+                    if (r.TryGetProperty("themeMode", out var tm)) { _settings.State.ThemeMode = tm.GetString() ?? "dark"; ApplyWindowTheme(); }
+                    if (r.TryGetProperty("accentKey", out var ak)) _settings.State.AccentKey = ak.GetString() ?? "KEHRIBAR";
+                    if (r.TryGetProperty("auraEnabled", out var au)) _settings.State.AuraEnabled = au.GetBoolean();
+                    if (r.TryGetProperty("language", out var lg)) _settings.State.Language = lg.GetString() ?? "tr";
+                    _settings.Save();
+                    PushState();
+                    break;
+
+                case "setSync":
+                    _settings.State.SyncAll = r.GetProperty("syncAll").GetBoolean();
+                    _settings.Save();
+                    _sync.ForceSyncNow();
+                    PushState();
+                    break;
+
+                case "updateLighting":
+                    UpdateLighting(r);
+                    break;
+
+                case "turnAllOff":
+                    _sync.TurnAllOff();
+                    PushState();
+                    break;
+
+                case "saveColor":
+                    _settings.State.SavedColors.Insert(0, new SavedColorItem
+                    {
+                        Name = r.TryGetProperty("name", out var cn) && !string.IsNullOrWhiteSpace(cn.GetString()) ? cn.GetString()!.Trim() : r.GetProperty("hex").GetString()!,
+                        Hex = (r.GetProperty("hex").GetString() ?? "#ECA946").ToUpperInvariant(),
+                        Source = "user"
+                    });
+                    _settings.Save();
+                    PushState();
+                    break;
+
+                case "deleteColor":
+                    _settings.State.SavedColors.RemoveAll(c => c.Id == r.GetProperty("id").GetString());
+                    _settings.Save();
+                    PushState();
+                    break;
+
+                case "savePreset":
+                    {
+                        var g = _settings.State.GlobalState;
+                        var pr = new ScenePreset
+                        {
+                            Name = r.GetProperty("name").GetString()?.Trim() ?? "Preset",
+                            Effect = g.Effect, PrimaryHex = g.PrimaryHex, SecondaryHex = g.SecondaryHex, TertiaryHex = g.TertiaryHex,
+                            Brightness = g.Brightness, Speed = g.Speed, WaveSpread = g.WaveSpread, Kelvin = g.Kelvin
+                        };
+                        _settings.State.Presets.Insert(0, pr);
+                        _settings.State.ActivePresetId = pr.Id;
+                        _settings.Save();
+                        PushState();
+                        break;
+                    }
+
+                case "applyPreset":
+                    ApplyPreset(r.GetProperty("id").GetString() ?? "");
+                    PushState();
+                    break;
+
+                case "deletePreset":
+                    _settings.State.Presets.RemoveAll(p => p.Id == r.GetProperty("id").GetString());
+                    _settings.Save();
+                    PushState();
+                    break;
+
+                case "addDevice":
+                    {
+                        var dev = new UniversalLightDevice
+                        {
+                            Name = r.GetProperty("name").GetString()?.Trim() ?? "LED Device",
+                            Protocol = r.GetProperty("protocol").GetString() ?? "ble_melk",
+                            Address = r.GetProperty("address").GetString()?.Trim() ?? "",
+                            LedCount = r.TryGetProperty("ledCount", out var lc) ? Math.Clamp(lc.GetInt32(), 1, 300) : 30,
+                            ZoneOrder = _settings.State.Devices.Count,
+                            Enabled = true
+                        };
+                        _settings.State.Devices.Add(dev);
+                        _settings.Save();
+                        if (_ble.HandlesProtocol(dev.Protocol)) _ = _ble.ConnectAsync(dev);
+                        _sync.ForceSyncNow();
+                        PushState();
+                        break;
+                    }
+
+                case "updateDevice":
+                    {
+                        string id = r.GetProperty("id").GetString() ?? "";
+                        var dev = _settings.State.Devices.FirstOrDefault(x => x.Id == id);
+                        if (dev != null)
+                        {
+                            if (r.TryGetProperty("name", out var dn)) dev.Name = dn.GetString() ?? dev.Name;
+                            if (r.TryGetProperty("enabled", out var en)) dev.Enabled = en.GetBoolean();
+                            if (r.TryGetProperty("zoneOrder", out var zo)) dev.ZoneOrder = zo.GetInt32();
+                            if (r.TryGetProperty("latencyOffsetMs", out var lo)) dev.LatencyOffsetMs = Math.Clamp(lo.GetInt32(), -200, 200);
+                            if (r.TryGetProperty("calR", out var cr)) dev.CalR = Math.Clamp(cr.GetDouble(), 0.2, 1.5);
+                            if (r.TryGetProperty("calG", out var cg)) dev.CalG = Math.Clamp(cg.GetDouble(), 0.2, 1.5);
+                            if (r.TryGetProperty("calB", out var cb)) dev.CalB = Math.Clamp(cb.GetDouble(), 0.2, 1.5);
+                            if (r.TryGetProperty("ledCount", out var lcnt)) dev.LedCount = Math.Clamp(lcnt.GetInt32(), 1, 300);
+                            _settings.Save();
+                            _sync.ForceSyncNow();
+                            PushState();
+                        }
+                        break;
+                    }
+
+                case "removeDevice":
+                    {
+                        string id = r.GetProperty("id").GetString() ?? "";
+                        _ble.Disconnect(id);
+                        _settings.State.Devices.RemoveAll(d => d.Id == id);
+                        _settings.Save();
+                        PushState();
+                        break;
+                    }
+
+                case "bleScan":
+                    _ble.StartScan(10);
+                    PushState();
+                    break;
+
+                case "discoverGovee":
+                    {
+                        var found = await _govee.DiscoverAsync(2200);
+                        int added = 0;
+                        foreach (var (ip, model) in found)
+                        {
+                            if (_settings.State.Devices.Any(d => d.Protocol == "govee_lan" && d.Address == ip)) continue;
+                            _settings.State.Devices.Add(new UniversalLightDevice
+                            {
+                                Name = model, Protocol = "govee_lan", Address = ip, ZoneOrder = _settings.State.Devices.Count
+                            });
+                            added++;
+                        }
+                        if (added > 0) { _settings.Save(); _sync.ForceSyncNow(); }
+                        Post(new { type = "toast", message = $"{added} Govee LAN" });
+                        PushState();
+                        break;
+                    }
+
+                case "connectOpenRgb":
+                    {
+                        string host = r.TryGetProperty("host", out var h) ? h.GetString() ?? "127.0.0.1" : "127.0.0.1";
+                        int port = r.TryGetProperty("port", out var p) ? p.GetInt32() : 6742;
+                        _settings.State.Endpoints.OpenRgbHost = host;
+                        _settings.State.Endpoints.OpenRgbPort = port;
+                        _settings.State.Endpoints.OpenRgbEnabled = true;
+                        var devs = await _openRgb.ConnectAndEnumerateAsync(host, port);
+                        foreach (var (idx, name, leds) in devs)
+                        {
+                            if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == idx.ToString())) continue;
+                            _settings.State.Devices.Add(new UniversalLightDevice
+                            {
+                                Name = name, Protocol = "openrgb", Address = idx.ToString(), LedCount = leds, ZoneOrder = _settings.State.Devices.Count
+                            });
+                        }
+                        _settings.Save();
+                        _sync.ForceSyncNow();
+                        Post(new { type = "toast", message = _openRgb.StatusMessage });
+                        PushState();
+                        break;
+                    }
+
+                case "connectRazer":
+                    {
+                        _settings.State.Endpoints.RazerEnabled = true;
+                        bool ok = await _razer.ConnectAsync();
+                        if (ok)
+                        {
+                            foreach (var zone in new[] { "keyboard", "mouse", "mousepad", "headset", "chromalink" })
+                            {
+                                if (_settings.State.Devices.Any(d => d.Protocol == "razer" && d.Address == zone)) continue;
+                                _settings.State.Devices.Add(new UniversalLightDevice
+                                {
+                                    Name = $"Razer {char.ToUpper(zone[0])}{zone[1..]}", Protocol = "razer", Address = zone, ZoneOrder = _settings.State.Devices.Count
+                                });
+                            }
+                        }
+                        _settings.Save();
+                        _sync.ForceSyncNow();
+                        Post(new { type = "toast", message = _razer.StatusMessage });
+                        PushState();
+                        break;
+                    }
+
+                case "connectMsi":
+                    {
+                        bool ok = await _msi.InitializeAsync();
+                        if (ok && _settings.State.Devices.All(d => d.Protocol != "msi"))
+                        {
+                            _settings.State.Devices.Insert(0, new UniversalLightDevice
+                            {
+                                Id = "msi-board", Name = "MSI Mystic Light", Protocol = "msi", Address = "sdk", ZoneOrder = 0
+                            });
+                            _settings.Save();
+                        }
+                        Post(new { type = "toast", message = _msi.StatusMessage });
+                        PushState();
+                        break;
+                    }
+
+                case "importMsiColors":
+                    {
+                        var imported = await Task.Run(() => _msi.ImportCurrentColors());
+                        int added = 0;
+                        foreach (var c in imported)
+                        {
+                            if (_settings.State.SavedColors.Any(x => x.Hex.Equals(c.Hex, StringComparison.OrdinalIgnoreCase) && x.Source == "msi")) continue;
+                            _settings.State.SavedColors.Insert(0, c);
+                            added++;
+                        }
+                        _settings.Save();
+                        Post(new { type = "toast", message = added > 0 ? $"+{added} MSI" : _msi.StatusMessage });
+                        PushState();
+                        break;
+                    }
+
+                case "setAutostart":
+                    _settings.SetAutostart(r.GetProperty("enabled").GetBoolean());
+                    PushState();
+                    break;
+
+                case "restartAsAdmin":
+                    if (Environment.ProcessPath is { } exe)
+                    {
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
+                            _forceExit = true;
+                            (System.Windows.Application.Current as App)?.ExitApplication();
+                        }
+                        catch { }
+                    }
+                    break;
+            }
+        }
+        catch { }
+    }
+
+    private void UpdateLighting(JsonElement r)
+    {
+        string targetId = r.TryGetProperty("deviceId", out var did) ? did.GetString() ?? "all" : "all";
+        var target = (targetId == "all" || _settings.State.SyncAll)
+            ? _settings.State.GlobalState
+            : _settings.State.Devices.FirstOrDefault(d => d.Id == targetId)?.State ?? _settings.State.GlobalState;
+
+        if (r.TryGetProperty("power", out var p)) target.Power = p.GetBoolean();
+        if (r.TryGetProperty("effect", out var ef) && ef.GetString() is { } efs) target.Effect = efs;
+        if (r.TryGetProperty("primaryHex", out var ph) && ph.GetString() is { } phs) target.PrimaryHex = phs.ToUpperInvariant();
+        if (r.TryGetProperty("secondaryHex", out var sh) && sh.GetString() is { } shs) target.SecondaryHex = shs.ToUpperInvariant();
+        if (r.TryGetProperty("tertiaryHex", out var th) && th.GetString() is { } ths) target.TertiaryHex = ths.ToUpperInvariant();
+        if (r.TryGetProperty("brightness", out var br)) target.Brightness = Math.Clamp(br.GetInt32(), 0, 100);
+        if (r.TryGetProperty("speed", out var sp)) target.Speed = Math.Clamp(sp.GetInt32(), 1, 100);
+        if (r.TryGetProperty("waveSpread", out var ws)) target.WaveSpread = Math.Clamp(ws.GetInt32(), 0, 100);
+        if (r.TryGetProperty("kelvin", out var kv)) target.Kelvin = Math.Clamp(kv.GetInt32(), 2700, 6500);
+
+        if (targetId == "all" || _settings.State.SyncAll)
+        {
+            foreach (var d in _settings.State.Devices)
+            {
+                d.State.Power = target.Power;
+                d.State.Effect = target.Effect;
+                d.State.PrimaryHex = target.PrimaryHex;
+                d.State.SecondaryHex = target.SecondaryHex;
+                d.State.TertiaryHex = target.TertiaryHex;
+                d.State.Brightness = target.Brightness;
+                d.State.Speed = target.Speed;
+                d.State.WaveSpread = target.WaveSpread;
+                d.State.Kelvin = target.Kelvin;
+            }
+        }
+
+        _settings.Save();
+        _sync.ForceSyncNow();
+        PushState();
+    }
+}

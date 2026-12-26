@@ -1,0 +1,332 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using KromNod.Models;
+
+namespace KromNod.Services.Providers;
+
+/// <summary>
+/// Optional runtime bridge to the official MSI MysticLight_SDK_x64.dll.
+/// The proprietary DLL is NOT bundled in this repository. If placed beside KromNod.exe,
+/// KromNod detects it automatically and communicates safely without conflicting with MSI Center.
+/// </summary>
+public sealed class MsiMysticLightProvider : ILightingProvider
+{
+    private const string DllName = "MysticLight_SDK_x64.dll";
+    private const int MLAPI_OK = 0;
+
+    private delegate void CallbackDelegate();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_Initialize();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_Release();
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetDeviceInfo(
+        [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] pDevType,
+        [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] pLedCount);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetLedInfo(
+        [MarshalAs(UnmanagedType.BStr)] string type, int index,
+        [MarshalAs(UnmanagedType.BStr)] out string pName,
+        [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] pLedStyles);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetLedColor(
+        [MarshalAs(UnmanagedType.BStr)] string type, int index, out int r, out int g, out int b);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_SetLedColor(
+        [MarshalAs(UnmanagedType.BStr)] string type, int index, int r, int g, int b);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_SetLedStyle(
+        [MarshalAs(UnmanagedType.BStr)] string type, int index, [MarshalAs(UnmanagedType.BStr)] string style);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetLedName(
+        [MarshalAs(UnmanagedType.BStr)] string type,
+        [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] ledNames);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_SetLedColorsSync(
+        [MarshalAs(UnmanagedType.BStr)] string type,
+        [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] ref string[] ledName,
+        int[] r, int[] g, int[] b);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_MysticLightControlNotify(CallbackDelegate funcPointer);
+
+    private sealed class WorkItem
+    {
+        public Action Action = () => { };
+        public ManualResetEventSlim Done = new(false);
+    }
+
+    private readonly BlockingCollection<WorkItem> _queue = new();
+    private readonly Thread _staThread;
+    private readonly bool _isElevated;
+    private readonly bool _dllPresent;
+    private CallbackDelegate? _notifyDelegate;
+    private bool _sdkInitialized;
+    private bool _directStyleApplied;
+    private bool _paused;
+    private bool _disposed;
+    private DateTime _lastWriteUtc = DateTime.MinValue;
+    private readonly List<(string Type, int Index, string Name, string Hex, string[] Styles)> _zones = new();
+    private readonly Dictionary<string, string[]> _ledNameMap = new();
+
+    public string ProviderKey => "msi";
+    public bool DllPresent => _dllPresent;
+    public bool Connected => _sdkInitialized;
+    public bool PausedByMsi => _paused;
+    public string StatusMessage { get; private set; } = "Not initialized";
+    public event Action? Changed;
+
+    public MsiMysticLightProvider()
+    {
+        _dllPresent = File.Exists(Path.Combine(AppContext.BaseDirectory, DllName));
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            _isElevated = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { _isElevated = false; }
+
+        _staThread = new Thread(StaLoop) { IsBackground = true, Name = "KromNod-MSI-STA" };
+        _staThread.SetApartmentState(ApartmentState.STA);
+        _staThread.Start();
+    }
+
+    public bool HandlesProtocol(string protocol) => protocol == "msi";
+    public bool IsConnected(UniversalLightDevice device) => _sdkInitialized && !_paused;
+
+    private void StaLoop()
+    {
+        try
+        {
+            foreach (var item in _queue.GetConsumingEnumerable())
+            {
+                try { item.Action(); } catch { }
+                finally { item.Done.Set(); }
+            }
+        }
+        catch { }
+    }
+
+    private bool RunOnSta(Action action, int timeoutMs = 4500)
+    {
+        if (_disposed) return false;
+        var item = new WorkItem { Action = action };
+        try { _queue.Add(item); } catch { return false; }
+        return item.Done.Wait(timeoutMs);
+    }
+
+    public Task<bool> InitializeAsync()
+    {
+        return Task.Run(() =>
+        {
+            if (!_dllPresent)
+            {
+                StatusMessage = "Optional MSI SDK DLL not present (see README)";
+                Changed?.Invoke();
+                return false;
+            }
+            if (!_isElevated)
+            {
+                StatusMessage = "Administrator mode required for MSI Mystic Light IPC";
+                Changed?.Invoke();
+                return false;
+            }
+
+            int rc = -999;
+            bool ok = RunOnSta(() =>
+            {
+                rc = MLAPI_Initialize();
+                if (rc == MLAPI_OK)
+                {
+                    _sdkInitialized = true;
+                    _notifyDelegate = OnMsiNotify;
+                    try { MLAPI_MysticLightControlNotify(_notifyDelegate); } catch { }
+                    RefreshZonesUnsafe();
+                }
+            }, 4500);
+
+            if (!ok)
+            {
+                StatusMessage = "MSI SDK timed out (4.5s)";
+                Changed?.Invoke();
+                return false;
+            }
+            if (rc != MLAPI_OK)
+            {
+                StatusMessage = $"MSI SDK error ({rc})";
+                Changed?.Invoke();
+                return false;
+            }
+
+            StatusMessage = $"Connected ({_zones.Count} zones)";
+            Changed?.Invoke();
+            return true;
+        });
+    }
+
+    private void OnMsiNotify()
+    {
+        _paused = true;
+        StatusMessage = "Paused (MSI Center active)";
+        Changed?.Invoke();
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(3500);
+            _paused = false;
+            if (_sdkInitialized) StatusMessage = $"Connected ({_zones.Count} zones)";
+            Changed?.Invoke();
+        });
+    }
+
+    private void RefreshZonesUnsafe()
+    {
+        _zones.Clear();
+        _ledNameMap.Clear();
+        if (!_sdkInitialized) return;
+        if (MLAPI_GetDeviceInfo(out var types, out var counts) != MLAPI_OK || types == null) return;
+
+        for (int i = 0; i < types.Length; i++)
+        {
+            string t = types[i];
+            try
+            {
+                if (MLAPI_GetLedName(t, out var names) == MLAPI_OK && names != null)
+                    _ledNameMap[t] = names;
+            }
+            catch { }
+
+            if (counts != null && i < counts.Length && int.TryParse(counts[i], out int n))
+            {
+                for (int idx = 0; idx < n; idx++)
+                {
+                    string name = $"{t} #{idx + 1}";
+                    string[] styles = Array.Empty<string>();
+                    string hex = "#000000";
+                    try
+                    {
+                        if (MLAPI_GetLedInfo(t, idx, out var lName, out var sty) == MLAPI_OK)
+                        {
+                            if (!string.IsNullOrWhiteSpace(lName)) name = lName;
+                            if (sty != null) styles = sty;
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (MLAPI_GetLedColor(t, idx, out int r, out int g, out int b) == MLAPI_OK)
+                            hex = new RgbColor(r, g, b).ToHex();
+                    }
+                    catch { }
+                    _zones.Add((t, idx, name, hex, styles));
+                }
+            }
+        }
+    }
+
+    public List<SavedColorItem> ImportCurrentColors()
+    {
+        var items = new List<SavedColorItem>();
+        if (!_sdkInitialized) return items;
+        RunOnSta(RefreshZonesUnsafe, 4000);
+        foreach (var z in _zones)
+        {
+            if (z.Hex == "#000000") continue;
+            if (items.Any(x => x.Hex == z.Hex)) continue;
+            items.Add(new SavedColorItem
+            {
+                Name = z.Name.Length > 18 ? z.Name[..18] : z.Name,
+                Hex = z.Hex,
+                Source = "msi"
+            });
+        }
+        return items;
+    }
+
+    public Task<bool> SendColorAsync(UniversalLightDevice device, int r, int g, int b, bool force = false)
+    {
+        if (!_sdkInitialized || _paused || _disposed) return Task.FromResult(false);
+        if (!force && (DateTime.UtcNow - _lastWriteUtc).TotalMilliseconds < 65) return Task.FromResult(false);
+        if (_queue.Count > 2) return Task.FromResult(false);
+
+        _lastWriteUtc = DateTime.UtcNow;
+        r = Math.Clamp(r, 0, 255); g = Math.Clamp(g, 0, 255); b = Math.Clamp(b, 0, 255);
+
+        _queue.Add(new WorkItem
+        {
+            Action = () =>
+            {
+                if (!_sdkInitialized) return;
+                if (!_directStyleApplied)
+                {
+                    foreach (var z in _zones)
+                    {
+                        var preferred = z.Styles.FirstOrDefault(s =>
+                            s.Equals("Steady", StringComparison.OrdinalIgnoreCase) ||
+                            s.Equals("Direct All Sync", StringComparison.OrdinalIgnoreCase) ||
+                            s.Equals("Static", StringComparison.OrdinalIgnoreCase));
+                        if (preferred != null)
+                        {
+                            try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
+                        }
+                    }
+                    _directStyleApplied = true;
+                }
+
+                bool sentSync = false;
+                foreach (var kv in _ledNameMap)
+                {
+                    if (kv.Value.Length == 0) continue;
+                    var names = kv.Value;
+                    var rs = Enumerable.Repeat(r, names.Length).ToArray();
+                    var gs = Enumerable.Repeat(g, names.Length).ToArray();
+                    var bs = Enumerable.Repeat(b, names.Length).ToArray();
+                    try
+                    {
+                        if (MLAPI_SetLedColorsSync(kv.Key, ref names, rs, gs, bs) == MLAPI_OK)
+                            sentSync = true;
+                    }
+                    catch { }
+                }
+
+                if (!sentSync)
+                {
+                    foreach (var z in _zones)
+                    {
+                        try { MLAPI_SetLedColor(z.Type, z.Index, r, g, b); } catch { }
+                    }
+                }
+            }
+        });
+        device.Connected = true;
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> SendPowerAsync(UniversalLightDevice device, bool on) =>
+        SendColorAsync(device, on ? 236 : 0, on ? 169 : 0, on ? 70 : 0, force: true);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try
+        {
+            if (_sdkInitialized)
+            {
+                RunOnSta(() => { try { MLAPI_Release(); } catch { } _sdkInitialized = false; }, 1500);
+            }
+        }
+        catch { }
+        _queue.CompleteAdding();
+    }
+}

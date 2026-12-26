@@ -1,0 +1,13 @@
+bin/
+obj/
+dist/
+Native/*.dll
+.env
+.env.*
+*.user
+*.suo
+.vs/
+.vscode/
+*.log
+*.tmp
+state.json
