@@ -457,8 +457,14 @@ public partial class MainWindow : Window
                         _settings.State.Endpoints.OpenRgbPort = port;
                         _settings.State.Endpoints.OpenRgbEnabled = true;
                         var devs = await _openRgb.ConnectAndEnumerateAsync(host, port);
+                        if (devs.Count == 0 && TryStartLocalOpenRgbServer())
+                        {
+                            await Task.Delay(2500);
+                            devs = await _openRgb.ConnectAndEnumerateAsync(host, port);
+                        }
                         foreach (var (idx, name, leds) in devs)
                         {
+                            if (_msi.Connected && name.Contains("MSI", StringComparison.OrdinalIgnoreCase)) continue;
                             if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == idx.ToString())) continue;
                             _settings.State.Devices.Add(new UniversalLightDevice
                             {
@@ -546,6 +552,25 @@ public partial class MainWindow : Window
             }
         }
         catch { }
+    }
+
+    private static bool TryStartLocalOpenRgbServer()
+    {
+        try
+        {
+            if (Process.GetProcessesByName("OpenRGB").Length > 0) return false;
+            string[] candidates =
+            {
+                @"C:\Program Files\OpenRGB\OpenRGB.exe",
+                @"C:\Program Files (x86)\OpenRGB\OpenRGB.exe",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\OpenRGB\OpenRGB.exe")
+            };
+            var exe = candidates.FirstOrDefault(File.Exists);
+            if (exe == null) return false;
+            Process.Start(new ProcessStartInfo(exe, "--server --startminimized") { UseShellExecute = true });
+            return true;
+        }
+        catch { return false; }
     }
 
     private void UpdateLighting(JsonElement r)

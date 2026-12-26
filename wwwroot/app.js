@@ -102,6 +102,8 @@ function renderAll() {
   const msiProv = serverData.providers?.msi || {};
   const needMsiAdmin = !!msiProv.dllPresent && !serverData.isElevated && !msiProv.connected;
   document.getElementById("msi-uac-bar").hidden = !needMsiAdmin;
+  const hasPcLight = (app.devices || []).some(d => d.protocol === "msi" || d.protocol === "openrgb" || d.protocol === "razer");
+  document.getElementById("pc-guide-bar").hidden = previewMode || needMsiAdmin || hasPcLight;
   document.getElementById("btn-power").classList.toggle("on", !!g.power);
 
   document.getElementById("pk-primary").value = g.primaryHex;
@@ -402,6 +404,7 @@ document.querySelectorAll(".nav-btn").forEach(b => b.onclick = () => switchView(
 document.getElementById("chk-sync").onchange = e => { if (serverData) { serverData.appState.syncAll = e.target.checked; renderAll(); } send({ action: "setSync", syncAll: e.target.checked }); };
 document.getElementById("chk-autosync").onchange = e => { if (serverData) { serverData.appState.autoSync = e.target.checked; renderAll(); } send({ action: "setAutoSync", autoSync: e.target.checked }); };
 document.getElementById("btn-msi-uac").onclick = () => send({ action: "restartAsAdmin" });
+document.getElementById("btn-pc-guide-openrgb").onclick = () => send({ action: "connectOpenRgb", host: "127.0.0.1", port: 6742 });
 document.getElementById("btn-auto-detect-pc").onclick = () => send({ action: "autoDetectPc" });
 document.getElementById("btn-power").onclick = () => { if (!serverData) return; const g = serverData.appState.globalState; g.power = !g.power; renderAll(); send({ action: "updateLighting", deviceId: "all", power: g.power }); };
 document.getElementById("btn-all-off").onclick = () => send({ action: "turnAllOff" });
