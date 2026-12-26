@@ -27,6 +27,7 @@ public partial class MainWindow : Window
     private readonly MsiMysticLightProvider _msi;
     private readonly HardwareMonitorService _monitor;
     private readonly SyncEngineService _sync;
+    private readonly DetectedPcLightingInfo _pcInfo;
 
     private readonly JsonSerializerOptions _jsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private NotifyIcon? _trayIcon;
@@ -50,6 +51,7 @@ public partial class MainWindow : Window
         MsiMysticLightProvider msi,
         HardwareMonitorService monitor,
         SyncEngineService sync,
+        DetectedPcLightingInfo pcInfo,
         bool startMinimized)
     {
         InitializeComponent();
@@ -64,6 +66,7 @@ public partial class MainWindow : Window
         _msi = msi;
         _monitor = monitor;
         _sync = sync;
+        _pcInfo = pcInfo;
 
         SetupTray();
         SourceInitialized += (_, _) => ApplyWindowTheme();
@@ -224,6 +227,7 @@ public partial class MainWindow : Window
             {
                 appState = _settings.State,
                 isElevated = _monitor.IsElevated,
+                pcInfo = _pcInfo,
                 bleScanning = _ble.IsScanning,
                 bleDiscovered = _ble.GetDiscovered(),
                 serialPorts = SerialAdalightProvider.ListAvailablePorts(),
@@ -295,6 +299,28 @@ public partial class MainWindow : Window
                     _sync.ForceSyncNow();
                     PushState();
                     break;
+
+                case "setAutoSync":
+                    _settings.State.AutoSync = r.GetProperty("autoSync").GetBoolean();
+                    _settings.Save();
+                    _sync.ForceSyncNow();
+                    PushState();
+                    break;
+
+                case "autoDetectPc":
+                    {
+                        var fresh = MotherboardDetectorService.Detect();
+                        _pcInfo.MotherboardVendor = fresh.MotherboardVendor;
+                        _pcInfo.MotherboardModel = fresh.MotherboardModel;
+                        _pcInfo.IsMsiBoard = fresh.IsMsiBoard;
+                        _pcInfo.ActiveVendorApps = fresh.ActiveVendorApps;
+                        _pcInfo.ConflictGuardActive = fresh.ConflictGuardActive;
+                        if (System.Windows.Application.Current is App appInst)
+                            await appInst.AutoDetectAndConnectAsync(_pcInfo);
+                        Post(new { type = "toast", message = _settings.State.Language == "en" ? "PC lighting scan complete" : "PC ışıkları taraması tamamlandı" });
+                        PushState();
+                        break;
+                    }
 
                 case "updateLighting":
                     UpdateLighting(r);

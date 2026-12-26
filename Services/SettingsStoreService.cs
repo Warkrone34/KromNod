@@ -71,12 +71,12 @@ public sealed class SettingsStoreService
         {
             s.Presets.AddRange(new[]
             {
-                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#ECA946", SecondaryHex = "#EE8568", TertiaryHex = "#D8C1A2", Brightness = 90, Speed = 38, WaveSpread = 45 },
-                new ScenePreset { Id = "pre-aurora", Name = "Kuzey Işıkları", Effect = "aurora", PrimaryHex = "#7EC99F", SecondaryHex = "#5EC7D4", TertiaryHex = "#7EB2F0", Brightness = 92, Speed = 42, WaveSpread = 60 },
-                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#FF5A1F", SecondaryHex = "#ECA946", TertiaryHex = "#8A1C00", Brightness = 95, Speed = 55, WaveSpread = 35 },
+                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#ECA946", SecondaryHex = "#EE8568", TertiaryHex = "#D8C1A2", Brightness = 90, Speed = 38, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-aurora", Name = "Kuzey Işıkları", Effect = "aurora", PrimaryHex = "#7EC99F", SecondaryHex = "#5EC7D4", TertiaryHex = "#7EB2F0", Brightness = 92, Speed = 42, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#FF5A1F", SecondaryHex = "#ECA946", TertiaryHex = "#8A1C00", Brightness = 95, Speed = 55, WaveSpread = 0 },
                 new ScenePreset { Id = "pre-cinema", Name = "Gece Sinema", Effect = "cinema", PrimaryHex = "#ECA946", SecondaryHex = "#4D260A", TertiaryHex = "#D8C1A2", Brightness = 35, Speed = 25, WaveSpread = 0 },
                 new ScenePreset { Id = "pre-thermal", Name = "Sıcaklık Takip", Effect = "thermal", PrimaryHex = "#7EC99F", SecondaryHex = "#ECA946", TertiaryHex = "#EE8568", Brightness = 95, Speed = 50, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#ECA946", SecondaryHex = "#5EC7D4", TertiaryHex = "#EB92A6", Brightness = 100, Speed = 70, WaveSpread = 25 }
+                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#ECA946", SecondaryHex = "#5EC7D4", TertiaryHex = "#EB92A6", Brightness = 100, Speed = 70, WaveSpread = 0 }
             });
         }
 

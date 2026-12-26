@@ -9,24 +9,39 @@ using NAudio.Wave;
 namespace KromNod.Services;
 
 /// <summary>
-/// High-precision monotonic-clock RGB synchronization engine.
-/// Evaluates every device against a single shared Stopwatch clock with:
-///   - Per-device latency offset compensation (-200..+200 ms)
-///   - Zone ordering &amp; configurable wave spread (0% hard lock -> 100% sweeping wave)
-///   - Per-device RGB channel calibration
-///   - Non-blocking parallel per-device dispatch (slow BLE never stalls LAN/OpenRGB/USB)
-///   - 24 real, distinct lighting effects including Audio Pulse, Thermal &amp; Screen Ambient
+/// High-precision Auto-Sync RGB engine with per-device Latest-Wins mailbox dispatch:
+///   - Single monotonic Stopwatch master clock (~22 Hz evaluation)
+///   - Automatic real-time per-device send latency measurement (EMA)
+///   - Predictive phase lead-time in animated effects (BLE receives future frame by measured latency)
+///   - Micro-delay alignment on instant static/color changes so fast wired/MSI and slower BLE snap together
+///   - Latest-Wins per-device worker eliminates BLE buffer bloat and guarantees final color is never dropped
 /// </summary>
 public sealed class SyncEngineService : IDisposable
 {
+    private sealed class DeviceMailbox
+    {
+        public readonly object Lock = new();
+        public readonly SemaphoreSlim Signal = new(0, 1);
+        public UniversalLightDevice? Device;
+        public ILightingProvider? Provider;
+        public int PendingR, PendingG, PendingB;
+        public bool PendingForce;
+        public int PendingDelayMs;
+        public bool HasPending;
+        public int LastSentR = -1, LastSentG = -1, LastSentB = -1;
+        public long LastSendTickMs;
+        public double EmaLatencyMs;
+        public bool WorkerStarted;
+    }
+
     private readonly SettingsStoreService _settings;
     private readonly IReadOnlyList<ILightingProvider> _providers;
     private readonly HardwareMonitorService _monitor;
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly System.Threading.Timer _tickTimer;
-    private readonly ConcurrentDictionary<string, (int R, int G, int B)> _lastSent = new();
-    private readonly ConcurrentDictionary<string, int> _inFlight = new();
+    private readonly ConcurrentDictionary<string, DeviceMailbox> _mailboxes = new();
+    private readonly CancellationTokenSource _cts = new();
 
     private WasapiLoopbackCapture? _audio;
     private float _audioLevel;
@@ -52,7 +67,10 @@ public sealed class SyncEngineService : IDisposable
 
     public void ForceSyncNow()
     {
-        _lastSent.Clear();
+        foreach (var mb in _mailboxes.Values)
+        {
+            lock (mb.Lock) { mb.LastSentR = -1; }
+        }
         UpdateAudioState();
         Tick(force: true);
     }
@@ -167,22 +185,133 @@ public sealed class SyncEngineService : IDisposable
                     }
                 }
             }
-            finally
-            {
-                bmp.UnlockBits(data);
-            }
+            finally { bmp.UnlockBits(data); }
 
-            double tr = rSum / (double)total;
-            double tg = gSum / (double)total;
-            double tb = bSum / (double)total;
             _screenAvg = (
-                _screenAvg.R * 0.65 + tr * 0.35,
-                _screenAvg.G * 0.65 + tg * 0.35,
-                _screenAvg.B * 0.65 + tb * 0.35);
+                _screenAvg.R * 0.65 + (rSum / (double)total) * 0.35,
+                _screenAvg.G * 0.65 + (gSum / (double)total) * 0.35,
+                _screenAvg.B * 0.65 + (bSum / (double)total) * 0.35);
         }
-        catch
+        catch { }
+    }
+
+    private static double DefaultLatencyMs(string protocol) => protocol switch
+    {
+        "ble_melk" or "ble_elk" or "ble_triones" or "ble_govee" => 65.0,
+        "msi" => 22.0,
+        "wled" or "govee_lan" => 12.0,
+        "openrgb" or "razer" or "adalight" => 10.0,
+        _ => 20.0
+    };
+
+    private static bool IsBle(string protocol) =>
+        protocol is "ble_melk" or "ble_elk" or "ble_triones" or "ble_govee";
+
+    private DeviceMailbox GetOrCreateMailbox(UniversalLightDevice dev, ILightingProvider prov)
+    {
+        var mb = _mailboxes.GetOrAdd(dev.Id, _ => new DeviceMailbox
         {
-            // Keep last valid screen sample
+            EmaLatencyMs = DefaultLatencyMs(dev.Protocol)
+        });
+
+        lock (mb.Lock)
+        {
+            mb.Device = dev;
+            mb.Provider = prov;
+            if (!mb.WorkerStarted)
+            {
+                mb.WorkerStarted = true;
+                _ = Task.Run(() => RunMailboxWorkerAsync(mb, _cts.Token));
+            }
+        }
+        return mb;
+    }
+
+    private async Task RunMailboxWorkerAsync(DeviceMailbox mb, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await mb.Signal.WaitAsync(ct);
+            }
+            catch (OperationCanceledException) { break; }
+
+            while (!ct.IsCancellationRequested)
+            {
+                UniversalLightDevice? dev;
+                ILightingProvider? prov;
+                int r, g, b, delayMs;
+                bool force;
+
+                lock (mb.Lock)
+                {
+                    if (!mb.HasPending) break;
+                    dev = mb.Device;
+                    prov = mb.Provider;
+                    r = mb.PendingR;
+                    g = mb.PendingG;
+                    b = mb.PendingB;
+                    force = mb.PendingForce;
+                    delayMs = mb.PendingDelayMs;
+                    mb.HasPending = false;
+                }
+
+                if (dev == null || prov == null) break;
+
+                // Optional micro-alignment delay on instant static switches so wired/MSI snaps with slower BLE
+                if (delayMs > 0)
+                {
+                    try { await Task.Delay(delayMs, ct); } catch { break; }
+                }
+
+                // Respect per-transport pacing to prevent BLE adapter buffer bloat
+                int activeBleCount = _settings.State.Devices.Count(d => d.Enabled && IsBle(d.Protocol));
+                int minIntervalMs = IsBle(dev.Protocol)
+                    ? (activeBleCount >= 2 ? 75 : 55)
+                    : (dev.Protocol == "msi" ? 50 : 35);
+
+                long elapsedSinceLast = _clock.ElapsedMilliseconds - mb.LastSendTickMs;
+                if (!force && elapsedSinceLast < minIntervalMs)
+                {
+                    int wait = (int)(minIntervalMs - elapsedSinceLast);
+                    if (wait > 0) { try { await Task.Delay(wait, ct); } catch { break; } }
+                    // Grab freshest color if updated during pacing wait
+                    lock (mb.Lock)
+                    {
+                        if (mb.HasPending)
+                        {
+                            r = mb.PendingR; g = mb.PendingG; b = mb.PendingB;
+                            force = mb.PendingForce;
+                            mb.HasPending = false;
+                        }
+                    }
+                }
+
+                // Delta check: skip imperceptible 1-2 step RGB jitter on BLE during continuous animations
+                int delta = Math.Abs(r - mb.LastSentR) + Math.Abs(g - mb.LastSentG) + Math.Abs(b - mb.LastSentB);
+                if (!force && mb.LastSentR >= 0)
+                {
+                    int threshold = IsBle(dev.Protocol) ? 6 : 2;
+                    if (delta < threshold) continue;
+                }
+
+                long tStart = _clock.ElapsedMilliseconds;
+                bool ok = false;
+                try { ok = await prov.SendColorAsync(dev, r, g, b, force); }
+                catch { ok = false; }
+                long tookMs = Math.Clamp(_clock.ElapsedMilliseconds - tStart, 2, 250);
+
+                mb.LastSendTickMs = _clock.ElapsedMilliseconds;
+                if (ok)
+                {
+                    mb.LastSentR = r; mb.LastSentG = g; mb.LastSentB = b;
+                    // BLE hardware apply time adds ~25ms radio/MCU decode overhead on top of WinRT write
+                    double effectiveSample = IsBle(dev.Protocol) ? Math.Max(45.0, tookMs + 25.0) : tookMs;
+                    mb.EmaLatencyMs = mb.EmaLatencyMs * 0.78 + effectiveSample * 0.22;
+                    dev.MeasuredLatencyMs = Math.Round(mb.EmaLatencyMs, 0);
+                }
+            }
         }
     }
 
@@ -195,11 +324,24 @@ public sealed class SyncEngineService : IDisposable
 
         double masterSec = _clock.Elapsed.TotalSeconds;
         double maxTemp = Math.Max(_monitor.Latest.CpuTempC ?? 42, _monitor.Latest.GpuTempC ?? 42);
+        bool autoSync = _settings.State.AutoSync;
 
         bool needScreen = _settings.State.SyncAll
             ? (_settings.State.GlobalState.Power && _settings.State.GlobalState.Effect == "screen_ambient")
             : devices.Any(d => d.State.Power && d.State.Effect == "screen_ambient");
         SampleScreenIfNeeded(needScreen);
+
+        // Determine slowest connected device latency for instant-change alignment
+        double maxActiveLatencyMs = 0;
+        foreach (var d in devices)
+        {
+            var prov = FindProvider(d.Protocol);
+            if (prov != null && prov.IsConnected(d))
+            {
+                double lat = _mailboxes.TryGetValue(d.Id, out var m) ? m.EmaLatencyMs : DefaultLatencyMs(d.Protocol);
+                if (lat > maxActiveLatencyMs) maxActiveLatencyMs = lat;
+            }
+        }
 
         var frames = new List<LiveDeviceFrame>(devices.Count);
         int count = devices.Count;
@@ -207,36 +349,70 @@ public sealed class SyncEngineService : IDisposable
         for (int i = 0; i < count; i++)
         {
             var dev = devices[i];
+            var prov = FindProvider(dev.Protocol);
             var st = _settings.State.SyncAll ? _settings.State.GlobalState : dev.State;
+
+            double measuredMs = _mailboxes.TryGetValue(dev.Id, out var existingMb)
+                ? existingMb.EmaLatencyMs
+                : DefaultLatencyMs(dev.Protocol);
+            dev.MeasuredLatencyMs = Math.Round(measuredMs, 0);
+
             double normPos = count <= 1 ? 0.0 : i / (double)(count - 1);
             double spread = Math.Clamp(st.WaveSpread, 0, 100) / 100.0;
             double phaseOffset = normPos * spread;
-            double compensatedSec = masterSec + (dev.LatencyOffsetMs / 1000.0);
 
-            var rawRgb = EvaluateEffect(st, compensatedSec, phaseOffset, maxTemp);
+            // Predictive lead-time: slow devices receive the frame slightly ahead in time
+            // so all devices physically display the exact same phase simultaneously
+            double totalLeadMs = autoSync
+                ? (measuredMs + dev.LatencyOffsetMs)
+                : dev.LatencyOffsetMs;
+            double evalSec = masterSec + (totalLeadMs / 1000.0);
+
+            var rawRgb = EvaluateEffect(st, evalSec, phaseOffset, maxTemp);
             int r = Math.Clamp((int)Math.Round(rawRgb.R * Math.Clamp(dev.CalR, 0.2, 1.5)), 0, 255);
             int g = Math.Clamp((int)Math.Round(rawRgb.G * Math.Clamp(dev.CalG, 0.2, 1.5)), 0, 255);
             int b = Math.Clamp((int)Math.Round(rawRgb.B * Math.Clamp(dev.CalB, 0.2, 1.5)), 0, 255);
 
-            var prov = FindProvider(dev.Protocol);
             bool connected = prov?.IsConnected(dev) ?? false;
             dev.Connected = connected;
             dev.LiveHex = $"#{r:X2}{g:X2}{b:X2}";
-            frames.Add(new LiveDeviceFrame { Id = dev.Id, Hex = dev.LiveHex, Connected = connected });
+            frames.Add(new LiveDeviceFrame
+            {
+                Id = dev.Id,
+                Hex = dev.LiveHex,
+                Connected = connected,
+                MeasuredLatencyMs = (int)Math.Round(measuredMs)
+            });
 
             if (prov == null) continue;
-            if (!force && _lastSent.TryGetValue(dev.Id, out var prev) && prev.R == r && prev.G == g && prev.B == b)
-                continue;
 
-            if (!_inFlight.TryAdd(dev.Id, 1)) continue;
-            _lastSent[dev.Id] = (r, g, b);
+            var mb = GetOrCreateMailbox(dev, prov);
 
-            _ = Task.Run(async () =>
+            // On instant color changes (static / picker / preset switch), micro-delay faster devices
+            // so MSI/wired and Bluetooth strips visually flip color at the exact same instant
+            int instantAlignDelay = (force && autoSync && maxActiveLatencyMs > measuredMs + 8)
+                ? (int)Math.Clamp(Math.Round(maxActiveLatencyMs - measuredMs), 0, 95)
+                : 0;
+
+            bool shouldSignal = false;
+            lock (mb.Lock)
             {
-                try { await prov.SendColorAsync(dev, r, g, b, force); }
-                catch { }
-                finally { _inFlight.TryRemove(dev.Id, out _); }
-            });
+                if (force || mb.PendingR != r || mb.PendingG != g || mb.PendingB != b || mb.LastSentR != r || mb.LastSentG != g || mb.LastSentB != b)
+                {
+                    mb.PendingR = r;
+                    mb.PendingG = g;
+                    mb.PendingB = b;
+                    mb.PendingForce = mb.PendingForce || force;
+                    mb.PendingDelayMs = instantAlignDelay;
+                    mb.HasPending = true;
+                    shouldSignal = true;
+                }
+            }
+
+            if (shouldSignal && mb.Signal.CurrentCount == 0)
+            {
+                try { mb.Signal.Release(); } catch { }
+            }
         }
 
         FramePublished?.Invoke(frames);
@@ -261,62 +437,38 @@ public sealed class SyncEngineService : IDisposable
         (double r, double g, double b) = st.Effect switch
         {
             "static" => (c1.R, c1.G, c1.B),
-
             "breathing" => Scale((c1.R, c1.G, c1.B), 0.10 + 0.90 * (0.5 + 0.5 * Math.Sin(ph * 1.6))),
-
             "rainbow_wave" => Hsv((ph * 55.0 + pos * 180.0) % 360.0, 1.0, 1.0),
-
             "rainbow_cycle" => Hsv((t * 36.0) % 360.0, 0.95, 1.0),
-
             "fire" => EvalFire(ph),
-
             "aurora" => Lerp(
                 Lerp((18, 224, 155), (32, 148, 240), 0.5 + 0.5 * Math.Sin(ph * 0.85)),
                 (126, 201, 159),
                 0.35 + 0.35 * Math.Sin(ph * 1.55)),
-
             "sunset" => Lerp(
                 Lerp((238, 100, 48), (236, 169, 70), 0.5 + 0.5 * Math.Sin(ph * 0.7)),
                 (205, 76, 110),
                 0.28 + 0.28 * Math.Sin(ph * 0.42)),
-
             "ocean" => Lerp((8, 72, 158), (94, 199, 212), 0.5 + 0.5 * Math.Sin(ph * 0.95)),
-
             "dual_fade" => Lerp((c1.R, c1.G, c1.B), (c2.R, c2.G, c2.B), 0.5 + 0.5 * Math.Sin(ph * 1.2)),
-
             "tri_palette" => EvalTri((c1.R, c1.G, c1.B), (c2.R, c2.G, c2.B), (c3.R, c3.G, c3.B), ph * 0.55),
-
             "comet" => EvalComet((c1.R, c1.G, c1.B), t, pos),
-
             "twinkle" => EvalTwinkle((c1.R, c1.G, c1.B), (c2.R, c2.G, c2.B), t, pos),
-
             "heartbeat" => EvalHeartbeat((c1.R, c1.G, c1.B), ph),
-
             "strobe" => Math.Sin(t * 9.0) > 0.35 ? (c1.R, c1.G, c1.B) : (0, 0, 0),
-
             "police" => Math.Sin(t * 7.0 + pos * Math.PI) >= 0 ? (255, 22, 22) : (24, 96, 255),
-
             "matrix" => Scale((28, 220, 112), 0.14 + 0.86 * Math.Pow(0.5 + 0.5 * Math.Sin(ph * 3.1 + pos * 4.2), 4)),
-
             "cinema" => Scale((236, 152, 74), 0.62 + 0.08 * Math.Sin(t * 0.45)),
-
             "daylight" => KelvinToRgb(Math.Clamp(st.Kelvin, 2700, 6500)),
-
             "storm" => EvalStorm(t, pos),
-
             "lava" => Lerp((145, 24, 8), (255, 110, 22), 0.5 + 0.5 * Math.Sin(ph * 0.65 + Math.Sin(ph * 1.3))),
-
             "candy" => EvalTri((235, 146, 166), (236, 169, 70), (94, 199, 212), ph * 0.7),
-
             "thermal" => EvalThermal(maxTempC),
-
             "audio_pulse" => Lerp(
                 Scale((c1.R, c1.G, c1.B), 0.12 + 0.88 * _audioLevel),
                 (c2.R, c2.G, c2.B),
                 Math.Clamp((_audioLevel - 0.45) * 1.7, 0, 1)),
-
             "screen_ambient" => _screenAvg,
-
             _ => (c1.R, c1.G, c1.B)
         };
 
@@ -417,6 +569,7 @@ public sealed class SyncEngineService : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _cts.Cancel();
         _tickTimer.Dispose();
         StopAudio();
     }

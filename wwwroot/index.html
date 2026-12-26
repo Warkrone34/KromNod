@@ -102,13 +102,25 @@
             <div class="stage-title-wrap">
               <span class="stage-dot"></span>
               <h2 data-i18n="liveStage">Canlı Senkron Sahnesi</h2>
-              <span class="tag-pill" id="stage-proto-count">0 cihaz</span>
+              <span class="tag-pill" id="stage-proto-count">0</span>
+              <span class="tag-pill" id="board-badge" hidden></span>
             </div>
-            <label class="switch-row">
-              <span data-i18n="syncAllToggle">Tümünü Senkronize Et</span>
-              <input type="checkbox" id="chk-sync" checked />
-              <span class="switch"></span>
-            </label>
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+              <label class="switch-row">
+                <span data-i18n="autoSyncToggle">Otomatik Gecikme Senkronu</span>
+                <input type="checkbox" id="chk-autosync" checked />
+                <span class="switch"></span>
+              </label>
+              <label class="switch-row">
+                <span data-i18n="syncAllToggle">Tümünü Senkronize Et</span>
+                <input type="checkbox" id="chk-sync" checked />
+                <span class="switch"></span>
+              </label>
+            </div>
+          </div>
+          <div class="msi-uac-bar" id="msi-uac-bar" hidden>
+            <span id="msi-uac-text" data-i18n="msiNeedAdmin">MSI anakart algılandı. PC ışıklarını MSI Mystic Light ile çakışmadan kontrol etmek için yönetici izni gerekiyor.</span>
+            <button class="btn btn-sm btn-primary" id="btn-msi-uac" data-i18n="msiEnableAdmin">Yönetici İzniyle Etkinleştir</button>
           </div>
           <div class="stage-bar-wrap">
             <div class="stage-line" id="stage-wave-line"></div>
@@ -205,6 +217,7 @@
           <div class="surface">
             <div class="card-head">
               <h2 data-i18n="bridgesTitle">Protokol Köprüleri</h2>
+              <button class="btn btn-sm btn-primary" id="btn-auto-detect-pc" data-i18n="autoDetectPc">PC Işıklarını Otomatik Saptama</button>
             </div>
             <div class="bridge-grid">
               <div class="bridge-card">

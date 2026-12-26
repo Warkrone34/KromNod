@@ -13,7 +13,8 @@ namespace KromNod.Services.Providers;
 ///   - ble_elk     (ELK-BLEDOM 9-byte frame: 7E 00 05 03 RR GG BB 10 EF)
 ///   - ble_triones (Triones / HappyLighting 7-byte frame: 56 RR GG BB 00 F0 AA)
 ///   - ble_govee   (Govee BLE 20-byte XOR frame)
-/// Dynamically locates GATT services/characteristics (FFF0/FFF3, FFD5/FFD9, FFE0/FFE1, Govee).
+/// Uses GattSession.MaintainConnection = true and prioritizes WriteWithoutResponse
+/// to minimize radio latency and avoid BLE connection-interval sleep drift.
 /// </summary>
 public sealed class BleStripProvider : ILightingProvider
 {
@@ -42,11 +43,12 @@ public sealed class BleStripProvider : ILightingProvider
     {
         public ulong Address;
         public BluetoothLEDevice? Device;
+        public GattSession? Session;
         public GattDeviceService? Service;
         public GattCharacteristic? WriteChar;
         public bool WriteNoResp;
         public bool Connected;
-        public DateTime LastWriteUtc = DateTime.MinValue;
+        public int Connecting;
         public DateTime LastAttemptUtc = DateTime.MinValue;
         public readonly SemaphoreSlim Gate = new(1, 1);
     }
@@ -183,6 +185,9 @@ public sealed class BleStripProvider : ILightingProvider
             return false;
 
         var conn = _conns.GetOrAdd(device.Id, _ => new Conn());
+        if (Interlocked.CompareExchange(ref conn.Connecting, 1, 0) != 0)
+            return conn.Connected;
+
         conn.Address = btAddr;
         conn.LastAttemptUtc = DateTime.UtcNow;
 
@@ -198,18 +203,33 @@ public sealed class BleStripProvider : ILightingProvider
                 return false;
             }
 
+            // Keep GATT session actively maintained so Windows BLE stays responsive
+            GattSession? session = null;
+            try
+            {
+                session = await GattSession.FromDeviceIdAsync(bleDev.BluetoothDeviceId);
+                if (session != null && session.CanMaintainConnection)
+                    session.MaintainConnection = true;
+            }
+            catch { }
+
             GattDeviceService? targetSvc = null;
             GattCharacteristic? targetChar = null;
 
-            var allSvc = await bleDev.GetGattServicesAsync(BluetoothCacheMode.Uncached);
-            if (allSvc.Status == GattCommunicationStatus.Success)
+            // Fast path: check FFF0 first before enumerating all GATT services
+            foreach (var svcUuid in KnownServices)
             {
-                foreach (var svc in allSvc.Services)
+                var res = await bleDev.GetGattServicesForUuidAsync(svcUuid, BluetoothCacheMode.Uncached);
+                if (res.Status == GattCommunicationStatus.Success && res.Services.Count > 0)
                 {
+                    var svc = res.Services[0];
                     var chars = await svc.GetCharacteristicsAsync(BluetoothCacheMode.Uncached);
                     if (chars.Status == GattCommunicationStatus.Success)
                     {
-                        var found = chars.Characteristics.FirstOrDefault(c => KnownWriteChars.Contains(c.Uuid));
+                        var found = chars.Characteristics.FirstOrDefault(c => KnownWriteChars.Contains(c.Uuid))
+                                    ?? chars.Characteristics.FirstOrDefault(c =>
+                                        c.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse) ||
+                                        c.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Write));
                         if (found != null)
                         {
                             targetSvc = svc;
@@ -223,6 +243,7 @@ public sealed class BleStripProvider : ILightingProvider
 
             if (targetSvc == null || targetChar == null)
             {
+                session?.Dispose();
                 bleDev.Dispose();
                 conn.Connected = false;
                 device.Connected = false;
@@ -233,12 +254,13 @@ public sealed class BleStripProvider : ILightingProvider
 
             CleanupConn(conn);
             conn.Device = bleDev;
+            conn.Session = session;
             conn.Service = targetSvc;
             conn.WriteChar = targetChar;
             conn.WriteNoResp = targetChar.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse);
             conn.Connected = true;
             device.Connected = true;
-            device.StatusNote = "Connected";
+            device.StatusNote = conn.WriteNoResp ? "Connected (Fast)" : "Connected";
 
             bleDev.ConnectionStatusChanged += (d, _) =>
             {
@@ -262,6 +284,10 @@ public sealed class BleStripProvider : ILightingProvider
             Changed?.Invoke();
             return false;
         }
+        finally
+        {
+            Interlocked.Exchange(ref conn.Connecting, 0);
+        }
     }
 
     public void Disconnect(string deviceId)
@@ -276,34 +302,31 @@ public sealed class BleStripProvider : ILightingProvider
     private static void CleanupConn(Conn conn)
     {
         try { conn.Service?.Dispose(); } catch { }
+        try { conn.Session?.Dispose(); } catch { }
         try { conn.Device?.Dispose(); } catch { }
         conn.WriteChar = null;
         conn.Service = null;
+        conn.Session = null;
         conn.Device = null;
     }
 
-    private async Task<bool> SendPacketAsync(UniversalLightDevice device, byte[] packet, bool force)
+    private async Task<bool> SendPacketAsync(UniversalLightDevice device, byte[] packet)
     {
         if (!_conns.TryGetValue(device.Id, out var conn) || !conn.Connected || conn.WriteChar == null)
         {
-            // Periodic non-blocking reconnect attempt
-            if (conn == null || (DateTime.UtcNow - conn.LastAttemptUtc).TotalSeconds > 12)
+            if (conn == null || (DateTime.UtcNow - conn.LastAttemptUtc).TotalSeconds > 10)
                 _ = ConnectAsync(device);
             return false;
         }
 
-        if (!force && (DateTime.UtcNow - conn.LastWriteUtc).TotalMilliseconds < 45)
-            return false;
-
-        if (!await conn.Gate.WaitAsync(0))
-            return false;
-
+        await conn.Gate.WaitAsync();
         try
         {
-            conn.LastWriteUtc = DateTime.UtcNow;
+            if (!conn.Connected || conn.WriteChar == null) return false;
             var opt = conn.WriteNoResp
                 ? GattWriteOption.WriteWithoutResponse
                 : GattWriteOption.WriteWithResponse;
+
             var status = await conn.WriteChar.WriteValueAsync(packet.AsBuffer(), opt);
             if (status != GattCommunicationStatus.Success)
             {
@@ -341,7 +364,7 @@ public sealed class BleStripProvider : ILightingProvider
             "ble_govee" => BuildGoveeColorPacket(rr, gg, bb),
             _ => new byte[] { 0x7E, 0x07, 0x05, 0x03, rr, gg, bb, 0x00, 0xEF }
         };
-        return SendPacketAsync(device, cmd, force);
+        return SendPacketAsync(device, cmd);
     }
 
     public Task<bool> SendPowerAsync(UniversalLightDevice device, bool on)
@@ -362,18 +385,14 @@ public sealed class BleStripProvider : ILightingProvider
                 ? new byte[] { 0x7E, 0x04, 0x04, 0x01, 0xFF, 0xFF, 0xFF, 0x00, 0xEF }
                 : new byte[] { 0x7E, 0x04, 0x04, 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xEF }
         };
-        return SendPacketAsync(device, cmd, force: true);
+        return SendPacketAsync(device, cmd);
     }
 
     private static byte[] BuildGoveeColorPacket(byte r, byte g, byte b)
     {
         var p = new byte[20];
-        p[0] = 0x33;
-        p[1] = 0x05;
-        p[2] = 0x02;
-        p[3] = r;
-        p[4] = g;
-        p[5] = b;
+        p[0] = 0x33; p[1] = 0x05; p[2] = 0x02;
+        p[3] = r; p[4] = g; p[5] = b;
         byte xor = 0;
         for (int i = 0; i < 19; i++) xor ^= p[i];
         p[19] = xor;
@@ -383,9 +402,7 @@ public sealed class BleStripProvider : ILightingProvider
     private static byte[] BuildGoveePowerPacket(bool on)
     {
         var p = new byte[20];
-        p[0] = 0x33;
-        p[1] = 0x01;
-        p[2] = on ? (byte)0x01 : (byte)0x00;
+        p[0] = 0x33; p[1] = 0x01; p[2] = on ? (byte)0x01 : (byte)0x00;
         byte xor = 0;
         for (int i = 0; i < 19; i++) xor ^= p[i];
         p[19] = xor;

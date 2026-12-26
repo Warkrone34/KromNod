@@ -1,5 +1,6 @@
 using System.Threading;
 using System.Windows;
+using KromNod.Models;
 using KromNod.Services;
 using KromNod.Services.Providers;
 
@@ -51,46 +52,114 @@ public partial class App : System.Windows.Application
         _razer = new RazerChromaProvider();
         _msi = new MsiMysticLightProvider();
 
+        var pcInfo = MotherboardDetectorService.Detect();
         var providers = new ILightingProvider[] { _ble, _openRgb, _wled, _govee, _serial, _razer, _msi };
         _monitor = new HardwareMonitorService();
         _sync = new SyncEngineService(_settings, providers, _monitor);
 
-        _window = new MainWindow(_settings, _ble, _openRgb, _wled, _govee, _serial, _razer, _msi, _monitor, _sync, minimized);
+        _window = new MainWindow(_settings, _ble, _openRgb, _wled, _govee, _serial, _razer, _msi, _monitor, _sync, pcInfo, minimized);
         if (!minimized) _window.Show();
 
-        _ = Task.Run(async () =>
+        // Automatic non-conflicting PC lighting & BLE discovery on startup
+        _ = Task.Run(() => AutoDetectAndConnectAsync(pcInfo));
+    }
+
+    public async Task AutoDetectAndConnectAsync(DetectedPcLightingInfo pcInfo)
+    {
+        if (_settings == null || _msi == null || _openRgb == null || _razer == null || _ble == null || _sync == null)
+            return;
+
+        // 1. Automatic MSI Motherboard detection via official SDK (zero conflict with MSI Center / LEDKeeper2)
+        var msiTask = Task.Run(async () =>
         {
-            if (_msi.DllPresent)
+            if (!_msi.DllPresent) return;
+            bool msiOk = await _msi.InitializeAsync();
+            if (msiOk)
             {
-                bool msiOk = await _msi.InitializeAsync();
-                if (msiOk)
+                string boardTitle = !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel)
+                    ? $"MSI {pcInfo.MotherboardModel}"
+                    : "MSI Mystic Light";
+                var existing = _settings.State.Devices.FirstOrDefault(d => d.Protocol == "msi");
+                if (existing == null)
                 {
-                    if (_settings.State.Devices.All(d => d.Protocol != "msi"))
+                    _settings.State.Devices.Insert(0, new UniversalLightDevice
                     {
-                        _settings.State.Devices.Insert(0, new Models.UniversalLightDevice
-                        {
-                            Id = "msi-board",
-                            Name = "MSI Mystic Light",
-                            Protocol = "msi",
-                            Address = "sdk",
-                            ZoneOrder = 0
-                        });
-                        _settings.Save();
-                    }
+                        Id = "msi-board",
+                        Name = boardTitle,
+                        Protocol = "msi",
+                        Address = "sdk",
+                        ZoneOrder = 0,
+                        Enabled = true
+                    });
                 }
+                else if (existing.Name == "MSI Mystic Light" && !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel))
+                {
+                    existing.Name = boardTitle;
+                }
+                _settings.Save();
             }
-
-            if (_settings.State.Endpoints.OpenRgbEnabled)
-                await _openRgb.ConnectAndEnumerateAsync(_settings.State.Endpoints.OpenRgbHost, _settings.State.Endpoints.OpenRgbPort);
-
-            if (_settings.State.Endpoints.RazerEnabled)
-                await _razer.ConnectAsync();
-
-            foreach (var d in _settings.State.Devices.Where(d => d.Enabled && _ble.HandlesProtocol(d.Protocol)))
-                _ = _ble.ConnectAsync(d);
-
-            _sync.ForceSyncNow();
         });
+
+        // 2. Auto-probe local OpenRGB SDK Server (if running -> detects ASUS, Gigabyte, ASRock, Corsair, RAM, GPU)
+        var openRgbTask = Task.Run(async () =>
+        {
+            var found = await _openRgb.ConnectAndEnumerateAsync(_settings.State.Endpoints.OpenRgbHost, _settings.State.Endpoints.OpenRgbPort);
+            if (found.Count > 0)
+            {
+                _settings.State.Endpoints.OpenRgbEnabled = true;
+                foreach (var (idx, name, leds) in found)
+                {
+                    // Avoid double-controlling MSI motherboard if official MSI SDK is already connected
+                    if (_msi.Connected && name.Contains("MSI", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == idx.ToString())) continue;
+                    _settings.State.Devices.Add(new UniversalLightDevice
+                    {
+                        Name = name,
+                        Protocol = "openrgb",
+                        Address = idx.ToString(),
+                        LedCount = leds,
+                        ZoneOrder = _settings.State.Devices.Count,
+                        Enabled = true
+                    });
+                }
+                _settings.Save();
+            }
+        });
+
+        // 3. Auto-probe Razer Chroma REST SDK (only if Razer process is active or previously enabled)
+        var razerTask = Task.Run(async () =>
+        {
+            bool razerRunning = pcInfo.ActiveVendorApps.Contains("Razer Chroma") || _settings.State.Endpoints.RazerEnabled;
+            if (!razerRunning) return;
+            bool ok = await _razer.ConnectAsync();
+            if (ok)
+            {
+                _settings.State.Endpoints.RazerEnabled = true;
+                foreach (var zone in new[] { "keyboard", "mouse", "mousepad", "headset", "chromalink" })
+                {
+                    if (_settings.State.Devices.Any(d => d.Protocol == "razer" && d.Address == zone)) continue;
+                    _settings.State.Devices.Add(new UniversalLightDevice
+                    {
+                        Name = $"Razer {char.ToUpper(zone[0])}{zone[1..]}",
+                        Protocol = "razer",
+                        Address = zone,
+                        ZoneOrder = _settings.State.Devices.Count,
+                        Enabled = true
+                    });
+                }
+                _settings.Save();
+            }
+        });
+
+        // 4. Parallel reconnect of all configured BLE strips
+        var bleTasks = _settings.State.Devices
+            .Where(d => d.Enabled && _ble.HandlesProtocol(d.Protocol))
+            .Select(d => _ble.ConnectAsync(d))
+            .ToArray();
+
+        await Task.WhenAll(new Task[] { msiTask, openRgbTask, razerTask }.Concat(bleTasks));
+        _sync.ForceSyncNow();
+        _window?.PushState();
     }
 
     private void ListenLoop(CancellationToken ct)

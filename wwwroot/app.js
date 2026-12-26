@@ -85,7 +85,23 @@ function renderAll() {
 
   const g = app.globalState;
   document.getElementById("chk-sync").checked = !!app.syncAll;
+  document.getElementById("chk-autosync").checked = app.autoSync !== false;
   document.getElementById("sync-status-label").textContent = app.syncAll ? t("syncLocked") : t("syncIndependent");
+
+  // Detected motherboard badge & MSI elevation banner
+  const pc = serverData.pcInfo || {};
+  const boardBadge = document.getElementById("board-badge");
+  if (pc.motherboardModel) {
+    boardBadge.textContent = pc.conflictGuardActive
+      ? `${pc.motherboardModel} · ${lang() === "en" ? "Conflict Guard" : "Çakışma Korumalı"}`
+      : pc.motherboardModel;
+    boardBadge.hidden = false;
+  } else {
+    boardBadge.hidden = true;
+  }
+  const msiProv = serverData.providers?.msi || {};
+  const needMsiAdmin = !!msiProv.dllPresent && !serverData.isElevated && !msiProv.connected;
+  document.getElementById("msi-uac-bar").hidden = !needMsiAdmin;
   document.getElementById("btn-power").classList.toggle("on", !!g.power);
 
   document.getElementById("pk-primary").value = g.primaryHex;
@@ -163,7 +179,10 @@ function renderAll() {
       n.className = "stage-node";
       n.dataset.id = d.id;
       const hex = d.liveHex && d.liveHex !== "#000000" ? d.liveHex : g.primaryHex;
-      n.innerHTML = `<div class="node-orb" style="background:${hex};box-shadow:0 0 16px ${hex}88"></div><div class="node-meta"><div class="node-name">${esc(d.name)}</div><div class="node-sub">${esc(d.protocol.toUpperCase())} · ${d.latencyOffsetMs >= 0 ? "+" : ""}${d.latencyOffsetMs}ms</div></div>`;
+      const latLabel = app.autoSync !== false && d.measuredLatencyMs > 0
+        ? `AUTO ~${Math.round(d.measuredLatencyMs)}ms`
+        : `${d.latencyOffsetMs >= 0 ? "+" : ""}${d.latencyOffsetMs}ms`;
+      n.innerHTML = `<div class="node-orb" style="background:${hex};box-shadow:0 0 16px ${hex}88"></div><div class="node-meta"><div class="node-name">${esc(d.name)}</div><div class="node-sub">${esc(d.protocol.toUpperCase())} · ${latLabel}</div></div>`;
       stageNodes.appendChild(n);
     }
     const lineCols = devs.map(d => d.liveHex && d.liveHex !== "#000000" ? d.liveHex : g.primaryHex);
@@ -381,6 +400,9 @@ function drawTelemetryChart() {
 // UI Events
 document.querySelectorAll(".nav-btn").forEach(b => b.onclick = () => switchView(b.dataset.view));
 document.getElementById("chk-sync").onchange = e => { if (serverData) { serverData.appState.syncAll = e.target.checked; renderAll(); } send({ action: "setSync", syncAll: e.target.checked }); };
+document.getElementById("chk-autosync").onchange = e => { if (serverData) { serverData.appState.autoSync = e.target.checked; renderAll(); } send({ action: "setAutoSync", autoSync: e.target.checked }); };
+document.getElementById("btn-msi-uac").onclick = () => send({ action: "restartAsAdmin" });
+document.getElementById("btn-auto-detect-pc").onclick = () => send({ action: "autoDetectPc" });
 document.getElementById("btn-power").onclick = () => { if (!serverData) return; const g = serverData.appState.globalState; g.power = !g.power; renderAll(); send({ action: "updateLighting", deviceId: "all", power: g.power }); };
 document.getElementById("btn-all-off").onclick = () => send({ action: "turnAllOff" });
 

@@ -256,60 +256,74 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     public Task<bool> SendColorAsync(UniversalLightDevice device, int r, int g, int b, bool force = false)
     {
         if (!_sdkInitialized || _paused || _disposed) return Task.FromResult(false);
-        if (!force && (DateTime.UtcNow - _lastWriteUtc).TotalMilliseconds < 65) return Task.FromResult(false);
-        if (_queue.Count > 2) return Task.FromResult(false);
 
-        _lastWriteUtc = DateTime.UtcNow;
         r = Math.Clamp(r, 0, 255); g = Math.Clamp(g, 0, 255); b = Math.Clamp(b, 0, 255);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        _queue.Add(new WorkItem
+        // Drain stale queued items if any so MSI always gets the freshest frame
+        while (_queue.Count > 1 && _queue.TryTake(out _)) { }
+
+        try
         {
-            Action = () =>
+            _queue.Add(new WorkItem
             {
-                if (!_sdkInitialized) return;
-                if (!_directStyleApplied)
+                Action = () =>
                 {
-                    foreach (var z in _zones)
+                    if (!_sdkInitialized) { tcs.TrySetResult(false); return; }
+                    if (!_directStyleApplied)
                     {
-                        var preferred = z.Styles.FirstOrDefault(s =>
-                            s.Equals("Steady", StringComparison.OrdinalIgnoreCase) ||
-                            s.Equals("Direct All Sync", StringComparison.OrdinalIgnoreCase) ||
-                            s.Equals("Static", StringComparison.OrdinalIgnoreCase));
-                        if (preferred != null)
+                        foreach (var z in _zones)
                         {
-                            try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
+                            // Prioritize live-streaming Direct All Sync / Direct before Steady
+                            var preferred = z.Styles.FirstOrDefault(s =>
+                                s.Equals("Direct All Sync", StringComparison.OrdinalIgnoreCase) ||
+                                s.Equals("Direct", StringComparison.OrdinalIgnoreCase))
+                                ?? z.Styles.FirstOrDefault(s =>
+                                    s.Equals("Steady", StringComparison.OrdinalIgnoreCase) ||
+                                    s.Equals("Static", StringComparison.OrdinalIgnoreCase));
+                            if (preferred != null)
+                            {
+                                try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
+                            }
+                        }
+                        _directStyleApplied = true;
+                    }
+
+                    bool sentSync = false;
+                    foreach (var kv in _ledNameMap)
+                    {
+                        if (kv.Value.Length == 0) continue;
+                        var names = kv.Value;
+                        var rs = Enumerable.Repeat(r, names.Length).ToArray();
+                        var gs = Enumerable.Repeat(g, names.Length).ToArray();
+                        var bs = Enumerable.Repeat(b, names.Length).ToArray();
+                        try
+                        {
+                            if (MLAPI_SetLedColorsSync(kv.Key, ref names, rs, gs, bs) == MLAPI_OK)
+                                sentSync = true;
+                        }
+                        catch { }
+                    }
+
+                    if (!sentSync)
+                    {
+                        foreach (var z in _zones)
+                        {
+                            try { MLAPI_SetLedColor(z.Type, z.Index, r, g, b); } catch { }
                         }
                     }
-                    _directStyleApplied = true;
-                }
 
-                bool sentSync = false;
-                foreach (var kv in _ledNameMap)
-                {
-                    if (kv.Value.Length == 0) continue;
-                    var names = kv.Value;
-                    var rs = Enumerable.Repeat(r, names.Length).ToArray();
-                    var gs = Enumerable.Repeat(g, names.Length).ToArray();
-                    var bs = Enumerable.Repeat(b, names.Length).ToArray();
-                    try
-                    {
-                        if (MLAPI_SetLedColorsSync(kv.Key, ref names, rs, gs, bs) == MLAPI_OK)
-                            sentSync = true;
-                    }
-                    catch { }
+                    device.Connected = true;
+                    tcs.TrySetResult(true);
                 }
+            });
+        }
+        catch
+        {
+            tcs.TrySetResult(false);
+        }
 
-                if (!sentSync)
-                {
-                    foreach (var z in _zones)
-                    {
-                        try { MLAPI_SetLedColor(z.Type, z.Index, r, g, b); } catch { }
-                    }
-                }
-            }
-        });
-        device.Connected = true;
-        return Task.FromResult(true);
+        return tcs.Task;
     }
 
     public Task<bool> SendPowerAsync(UniversalLightDevice device, bool on) =>

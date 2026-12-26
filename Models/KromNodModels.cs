@@ -42,7 +42,7 @@ public sealed class LightingParams
     public string TertiaryHex { get; set; } = "#EE8568";
     public int Brightness { get; set; } = 90;
     public int Speed { get; set; } = 50;
-    public int WaveSpread { get; set; } = 35; // 0 = hard phase lock, 1..100 = flowing wave across devices
+    public int WaveSpread { get; set; } = 0;  // 0 = hard phase lock across all devices, 1..100 = flowing wave
     public int Kelvin { get; set; } = 4200;   // 2700..6500 for daylight effect
 }
 
@@ -69,6 +69,9 @@ public sealed class UniversalLightDevice
 
     [JsonIgnore]
     public string StatusNote { get; set; } = "";
+
+    [JsonIgnore]
+    public double MeasuredLatencyMs { get; set; }
 }
 
 public sealed class SavedColorItem
@@ -109,6 +112,7 @@ public sealed class AppState
     public string Language { get; set; } = "tr";        // tr | en
     public bool AutostartEnabled { get; set; } = false;
     public bool SyncAll { get; set; } = true;
+    public bool AutoSync { get; set; } = true;
     public string ActivePresetId { get; set; } = "pre-amber-flow";
     public LightingParams GlobalState { get; set; } = new();
     public ProviderEndpoints Endpoints { get; set; } = new();
@@ -170,4 +174,5 @@ public sealed class LiveDeviceFrame
     public string Id { get; set; } = "";
     public string Hex { get; set; } = "#000000";
     public bool Connected { get; set; }
+    public int MeasuredLatencyMs { get; set; }
 }
