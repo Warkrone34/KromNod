@@ -40,7 +40,7 @@ turkish.CreateDesktop=Masaüstü kısayolu oluştur
 english.CreateDesktop=Create desktop shortcut
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktop}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktop}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "startup"; Description: "{cm:StartupTask}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
