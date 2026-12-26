@@ -1,111 +1,186 @@
 # KromNod
 
-**Universal RGB Lighting Synchronization & Read-Only System Monitor for Windows**
+**English** | **[Türkçe](#türkçe)**
 
-KromNod unifies Bluetooth LE LED strips, Wi-Fi smart lights, USB serial controllers, OpenRGB servers, Razer Chroma peripherals, and optional motherboard RGB SDKs under a single phase-locked master clock — paired with a clean, driverless hardware monitor.
+**Multi-Protocol RGB Lighting Synchronization & Read-Only System Monitor for Windows**
 
-> **License — Non-Commercial Only:** This project is source-available strictly for personal, educational, and non-commercial use. Commercial use, resale, or monetization is prohibited without written permission from the author. See [LICENSE](LICENSE).
+> **License Notice (Non-Commercial Only):** KromNod is source-available strictly for personal, educational, research, and non-commercial use. Commercial use, resale, sublicensing, or monetization is prohibited without prior written permission from the author. See [LICENSE](LICENSE).
 
 ---
 
 ## Screenshots
 
-| Lighting & Live Sync Stage | Universal Device Hub & Calibration |
+| Lighting & Live Sync Stage | Device Hub & Calibration |
 | :---: | :---: |
 | ![KromNod Lighting & Sync](docs/screenshots/kromnod-main.png) | ![KromNod Devices & Calibration](docs/screenshots/kromnod-devices.png) |
 
+*Screenshots display sample device entries rendered in the actual application interface.*
+
 ---
 
-## Key Features
+<a id="english"></a>
+## English
 
-- **Phase-Locked Master Clock Engine (`22 Hz`)**
-  - Single monotonic `Stopwatch` clock keeps every connected device synchronized without drift.
-  - **Wave Spread (`0%–100%`)** smoothly shifts phase across ordered zones (`0%` locks every device to the exact same color).
-  - **Per-Device Latency Compensation (`-200 ms` to `+200 ms`)** aligns slower Bluetooth strips with fast LAN, USB, and motherboard zones.
-  - **Per-Device RGB Channel Calibration** balances color temperature differences between mixed LED strips.
-  - Non-blocking parallel dispatch ensures a slow wireless link never stalls wired controllers.
+### Overview
+KromNod is a lightweight Windows desktop application (`.NET 10`, WPF + WebView2) designed to synchronize RGB lighting across mixed hardware backends from a single interface, paired with a read-only hardware monitor that does not bundle kernel drivers and never modifies fan speeds, voltages, power limits, or clock frequencies.
 
-- **7 Universal Lighting Protocols**
-  | Protocol | Transport | Supported Hardware |
+### Features & Honest Technical Scope
+
+- **Master Clock Software Engine (`~22 Hz`)**
+  - Evaluates active lighting effects against a single monotonic `Stopwatch` clock so software-side effect phases stay aligned across configured devices.
+  - **Wave Spread (`0%–100%`)**: `0%` sends the same computed color to every enabled device; higher values shift the effect phase sequentially by device order (`#1, #2, ...`).
+  - **Per-Device Latency Offset (`-200 ms` to `+200 ms`)**: Lets you manually shift phase timing for slower wireless devices (such as Bluetooth LE strips) relative to wired devices.
+  - **Per-Device RGB Channel Calibration (`20%–150%`)**: Adjusts R, G, and B multipliers per device to compensate for tint differences between mixed LED strips.
+  - **Parallel Non-Blocking Dispatch**: Each device uses an independent in-flight send gate so a slow or disconnected wireless device does not stall other controllers.
+  - *Limitation:* Physical visual timing still depends on each device's hardware, wireless link latency (Bluetooth/Wi-Fi), and third-party SDK/server responsiveness.
+
+- **7 Provider Backends (10 Device Protocols)**
+  | Protocol Key | Transport | Target Compatibility Scope |
   | :--- | :--- | :--- |
-  | `MELK / OA21` | Bluetooth LE (GATT `FFF0/FFF3`) | Magic Lantern / MELK LED strips |
-  | `ELK-BLEDOM` | Bluetooth LE (GATT `FFF0/FFF3`) | ELK-BLEDOM generic USB LED strips |
-  | `Triones` | Bluetooth LE | HappyLighting / Triones controllers |
-  | `Govee BLE` | Bluetooth LE | Govee BLE strips (20-byte XOR frame) |
-  | `OpenRGB SDK` | TCP (`127.0.0.1:6742`) | ASUS Aura, Corsair, Logitech, Gigabyte, ASRock, RAM, GPU, fans |
-  | `WLED LAN` | Wi-Fi UDP DRGB (`21324`) & HTTP | ESP32 / ESP8266 WLED strips |
-  | `Govee LAN` | Wi-Fi UDP (`4001/4003`) | Govee LAN-enabled lights |
-  | `Adalight` | USB Serial (`COMx`, `115200`) | Arduino / ESP32 / RP2040 LED strips |
-  | `Razer Chroma` | REST (`localhost:54235`) | Keyboard, Mouse, Mousepad, Headset, ChromaLink |
-  | `MSI Mystic Light` | Optional Runtime SDK DLL | MSI motherboards (requires user-supplied official DLL) |
+  | `ble_melk` | Bluetooth LE (GATT `FFF0/FFF3`) | MELK / OA21 / Magic Lantern 9-byte LED strips |
+  | `ble_elk` | Bluetooth LE (GATT `FFF0/FFF3`) | Generic ELK-BLEDOM 9-byte LED strips |
+  | `ble_triones` | Bluetooth LE (`FFD5/FFD9`, `FFE0/FFE1`) | Triones / HappyLighting 7-byte controllers |
+  | `ble_govee` | Bluetooth LE (Govee GATT) | Govee BLE strips using 20-byte XOR frames |
+  | `openrgb` | Local TCP (`127.0.0.1:6742`, ORGB v3) | Devices exposed by a separately running [OpenRGB](https://openrgb.org/) SDK Server |
+  | `wled` | Wi-Fi UDP DRGB (`21324`) & HTTP JSON | ESP32 / ESP8266 controllers running WLED |
+  | `govee_lan` | Wi-Fi UDP (`4001/4003`) | Govee lights with LAN Control enabled |
+  | `adalight` | USB Serial (`COMx`, `115200` baud) | Arduino / ESP32 / RP2040 Adalight-compatible strips |
+  | `razer` | Local REST (`localhost:54235`) | Peripherals exposed by Razer Synapse Chroma REST SDK |
+  | `msi` | Optional Runtime SDK DLL | MSI motherboards when user supplies official `MysticLight_SDK_x64.dll` |
 
-- **24 Built-In Lighting Effects**
-  Static, Breathing, Rainbow Wave, Spectrum Cycle, Tri Palette, Dual Fade, Fireplace, Aurora, Sunset, Ocean, Comet, Twinkle, Heartbeat, Lava Flow, Pastel Flow, Cyber Pulse, Storm, Cinema Dim, Daylight (`2700 K–6500 K`), Strobe, Alert Beacon, **Thermal Reactive** (CPU/GPU °C), **Audio Pulse** (WASAPI Loopback), and **Screen Ambient** (real-time display average).
+  *Compatibility Note:* Protocol implementations follow documented vendor and community frame formats. Not every hardware revision or firmware variant has been physically tested; compatibility may vary by device model and firmware. Third-party servers/software (OpenRGB, Razer Synapse, MSI Center, HWiNFO64) are not bundled and must be installed separately if you choose to use them.
 
-- **Driverless Read-Only System Monitor**
-  - Zero kernel drivers (no `WinRing0`, completely clean for Windows Defender).
-  - Live NVIDIA GPU metrics via read-only `nvml.dll` and CPU usage via Windows `PerformanceCounter`.
-  - Optional read-only **HWiNFO64 Shared Memory** (`Global\HWiNFO_SENS_SM2`) support for CPU package temperature and motherboard fan RPMs.
-  - Never modifies fan curves or hardware settings.
+- **24 Built-In Software Effects**
+  Static, Breathing, Rainbow Wave, Spectrum Cycle, Tri Palette, Dual Fade, Fireplace, Aurora, Sunset, Ocean, Comet, Twinkle, Heartbeat, Lava Flow, Pastel Flow, Cyber Pulse, Storm, Cinema Dim, Daylight (`2700 K–6500 K`), Strobe, Alert Beacon, **Thermal** (maps live CPU/GPU temperature to color), **Audio Pulse** (WASAPI system audio loopback RMS level), and **Screen Ambient** (low-resolution GDI average color sampled from the primary display center; may return black for DRM-protected or exclusive-fullscreen content).
 
-- **Appearance & Ergonomics**
-  - Deep obsidian dark theme and warm paper light theme.
-  - 6 curated organic accent palettes: Amber, Terracotta, Dusty Rose, Sage, Cashmere, Graphite.
-  - Toggleable low-CPU analog ambient aura backdrop.
-  - Built-in Turkish and English localization, tray icon with quick preset switching, and optional Windows startup launch.
+- **Read-Only Hardware Monitor (No Fan Control / No Overclocking)**
+  - **Strict Read-Only Guarantee:** KromNod contains **no** fan-speed control, fan-curve editing, overclocking, voltage tuning, or power-limit adjustment code.
+  - **No Bundled Kernel Drivers:** Does not include `WinRing0` or `LibreHardwareMonitorLib`.
+  - **Sensor Sources:**
+    - NVIDIA GPU metrics via read-only `nvmlDeviceGet*` queries against the user's already-installed NVIDIA driver (`nvml.dll`).
+    - CPU utilization via Windows `PerformanceCounter` (`readOnly: true`).
+    - Optional motherboard fan RPM and CPU package temperature via read-only **HWiNFO64 Shared Memory** (`Global\HWiNFO_SENS_SM2`) if the user runs HWiNFO64 separately with Shared Memory Support enabled.
 
----
+- **Interface & Desktop Integration**
+  - Dark obsidian and warm light themes, 6 accent palettes (Amber, Terracotta, Dusty Rose, Sage, Cashmere, Graphite), toggleable low-FPS ambient aura canvas, Turkish & English UI, system tray icon with quick preset menu, and optional user-level Windows startup (`HKCU\...\Run`).
 
-## Download & Easy Install / Kolay Kurulum
+### Download & Installation (Windows 10/11 x64)
 
-1. **Setup Wizard (Recommended):** Download **`KromNod-Setup-x.x.x.exe`** from [Releases](https://github.com/Warkrone34/KromNod/releases) and follow the Turkish/English wizard.
-2. **Portable ZIP:** Extract **`KromNod-Portable-x.x.x-win-x64.zip`** and run `KromNod.exe` directly — or double-click **`Install.cmd`** to add shortcuts and an uninstall entry.
-3. **Full Guide (TR & EN):** Step-by-step device pairing, BLE tips, sync calibration, HWiNFO64 fan RPM setup, and troubleshooting → **[docs/GUIDE.md](docs/GUIDE.md)**
+1. **Setup Wizard (Recommended):** Download **`KromNod-Setup-x.x.x.exe`** from [Releases](https://github.com/Warkrone34/KromNod/releases). Installs per-user to `%LOCALAPPDATA%\Programs\KromNod` with Start Menu, Desktop shortcut (enabled by default), and Windows Apps & Features uninstaller.
+2. **Portable ZIP:** Download and extract **`KromNod-Portable-x.x.x-win-x64.zip`**. Run `KromNod.exe` directly, or double-click **`Install.cmd`** to install shortcuts and an uninstall entry.
+3. **Full Setup & Troubleshooting Guide (TR & EN):** [docs/GUIDE.md](docs/GUIDE.md)
 
-> No separate .NET runtime is needed. Everything is self-contained for Windows 10/11 (x64).
+*Requirements:* Windows 10/11 (64-bit) and Microsoft Edge WebView2 Runtime (preinstalled on Windows 11). The release package is self-contained and does not require a separate .NET Desktop Runtime installation.
 
----
+*Unsigned Release Note:* Because this non-commercial project does not use a paid code-signing certificate, Windows SmartScreen may show an "Unknown publisher" warning on first run. You can verify release archives using the published `SHA256SUMS.txt` or build directly from source below.
 
-## Build from Source (Windows x64)
+### Build from Source
 
-Requirements: [.NET 10 SDK](https://dotnet.microsoft.com/download) and Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
+Requires [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows x64:
 
 ```powershell
-# Build self-contained binary, portable ZIP, SHA256SUMS.txt
-# (and Inno Setup EXE automatically if ISCC.exe is installed)
-.\installer\build-release.ps1 -Version 1.0.0
+# Builds self-contained win-x64 binary, Portable ZIP, SHA256SUMS.txt,
+# and KromNod-Setup.exe if Inno Setup 6 (ISCC.exe) is installed
+.\installer\build-release.ps1 -Version 1.0.1
 ```
 
-### Optional: MSI Mystic Light SDK Integration
-Proprietary third-party binaries are **not** included in this repository. To enable native MSI motherboard control alongside MSI Center:
-1. Download the official `MysticLight_SDK_x64.dll` directly from MSI's developer portal.
-2. Place it beside `KromNod.exe` (or inside `Native/` before building).
-3. Launch KromNod as Administrator when using MSI Mystic Light IPC.
+#### Optional MSI Mystic Light SDK Setup
+Proprietary third-party binaries are **never** redistributed in this repository. To use native MSI Mystic Light integration alongside MSI Center:
+1. Download the official `MysticLight_SDK_x64.dll` directly from MSI.
+2. Place it in the same directory as `KromNod.exe`.
+3. Run KromNod as Administrator when using MSI Mystic Light IPC (required by Windows UIPI to communicate with `LEDKeeper2.exe`).
 
-*(Note: For Bluetooth LE strips, close any mobile controller app first since BLE strips accept only one active connection at a time.)*
+### Privacy & Local Storage
+KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All preferences, saved colors, presets, and user-added device addresses are stored locally in `%APPDATA%\KromNod\state.json`. Network traffic only occurs on your local machine/LAN when you explicitly configure local protocols (`OpenRGB`, `Razer Chroma`, `WLED`, `Govee LAN`).
 
----
-
-## Türkçe Özet
-
-**KromNod**, farklı marka ve bağlantı protokollerine sahip RGB aydınlatmaları tek bir faz kilitli saat altında senkronize eden ve hiçbir çekirdek sürücüsü kurmadan salt okunur sistem sıcaklığı/fan hızı izleme sunan hafif bir Windows masaüstü uygulamasıdır.
-
-- **Evrensel destek:** Bluetooth LE (`MELK-OA21`, `ELK-BLEDOM`, `Triones`, `Govee BLE`), `OpenRGB SDK`, `WLED LAN`, `Govee LAN`, `USB Serial Adalight`, `Razer Chroma` ve isteğe bağlı resmi `MSI Mystic Light SDK`.
-- **Hassas senkronizasyon:** Tek ana saat (`22 Hz`), dalga yayılımı (`0%–100%`), cihaz başına gecikme telafisi (`-200/+200 ms`) ve RGB kanal kalibrasyonu.
-- **24 çalışan efekt:** Sabit, Nefes, Gökkuşağı Dalga, Spektrum, Üçlü Palet, Şömine, Kuzey Işıkları, Gün Batımı, Okyanus, Kuyruklu Yıldız, Nabız, Gün Işığı (K), Sıcaklık Reaktif, Müzik Nabzı, Ekran Uyumu ve daha fazlası.
-- **Güvenli & sürücüsüz:** `WinRing0` gibi Windows Defender tarafından uyarı verilen çekirdek sürücüleri içermez; fan hızlarını asla değiştirmez.
-- **Lisans:** Ticari kullanıma kapalıdır. Yalnızca kişisel, eğitim ve ticari olmayan kullanım içindir ([LICENSE](LICENSE)).
+### Legal, Safety & Trademark Notice
+- **No Warranty / As-Is:** This software is provided "as is" without warranty of any kind; use at your own discretion.
+- **No Hardware Modification:** KromNod never modifies fan curves, fan RPMs, clock speeds (overclocking), voltages, or BIOS/EC settings.
+- **Trademarks:** MSI, Mystic Light, Razer, Chroma, OpenRGB, WLED, Govee, ASUS, Corsair, Logitech, NVIDIA, HWiNFO, and Windows are trademarks or registered trademarks of their respective owners. KromNod is an independent project and is not affiliated with, endorsed by, or sponsored by any of these entities.
+- **Third-Party Components:** See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ---
-
-## Privacy & Local Storage
-KromNod operates locally with no analytics, telemetry, ads, or user accounts. Preferences, presets, and configured device addresses are stored solely on your machine in `%APPDATA%\KromNod\state.json`.
-
 ---
 
-## Hardware Safety & Trademark Notice / Donanım Güvenliği ve Marka Bildirimi
+<a id="türkçe"></a>
+## Türkçe
 
-- **Read-Only Hardware Monitoring:** KromNod **never** modifies fan speeds, fan curves, clock frequencies (overclocking), voltages, or power limits. It contains zero kernel drivers (`WinRing0` is not used) and only queries read-only sensor APIs (`nvmlDeviceGet*`, Windows `PerformanceCounter`, and optional read-only HWiNFO64 shared memory).
-- **Donanım Güvenliği:** KromNod hiçbir zaman fan hızlarını, fan eğrilerini, saat frekanslarını (overclock), voltajları veya güç limitlerini **değiştirmez**. Çekirdek sürücüsü içermez; yalnızca ışık senkronizasyonu ve salt okunur sıcaklık/fan izleme yapar.
-- **Trademarks:** MSI, Mystic Light, Razer, Chroma, OpenRGB, WLED, Govee, ASUS, Corsair, Logitech, NVIDIA, HWiNFO, and Windows are trademarks of their respective owners. KromNod is an independent project and is not affiliated with, endorsed by, or sponsored by any of these companies.
-- **Third-Party Components:** See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for open-source and SDK attributions.
+### Genel Bakış
+**KromNod**, farklı protokol ve markalardaki RGB aydınlatmaları tek bir masaüstü arayüzünden senkronize etmek için geliştirilmiş hafif bir Windows uygulamasıdır (`.NET 10`, WPF + WebView2). Uygulama ayrıca çekirdek sürücüsü içermeyen ve fan hızı, voltaj, güç limiti veya saat frekansı (overclock) ayarlarına kesinlikle dokunmayan **salt okunur** bir sistem izleme ekranı sunar.
+
+> **Lisans Bildirimi (Ticari Kullanıma Kapalıdır):** KromNod'un kaynak kodu ve derlenmiş sürümleri yalnızca kişisel, eğitim, araştırma ve ticari olmayan kullanım içindir. Yazarın yazılı izni olmadan ticari kullanım, satış, alt lisanslama veya gelir elde etme amaçlı dağıtım yasaktır. Ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.
+
+### Özellikler ve Dürüst Teknik Kapsam
+
+- **Ana Saat Senkronizasyon Motoru (`~22 Hz`)**
+  - Tüm aktif ışık efektlerini tek bir monotonik `Stopwatch` saatine göre hesaplayarak yazılımsal efekt fazını cihazlar arasında hizalar.
+  - **Dalga Yayılımı (`%0–%100`):** `%0` seçildiğinde etkin tüm cihazlara birebir aynı hesaplanan renk gönderilir; yüksek değerlerde efekt fazı cihaz sırasına (`#1, #2, ...`) göre kayarak akar.
+  - **Cihaz Bazlı Gecikme Telafisi (`-200 ms` ile `+200 ms`):** Daha yavaş kablosuz cihazların (ör. Bluetooth LE şeritlerin) faz zamanlamasını kablolu cihazlara göre elle dengelemenizi sağlar.
+  - **Cihaz Bazlı RGB Kanal Kalibrasyonu (`%20–%150`):** Farklı LED şeritler arasındaki renk tonu sapmalarını R, G ve B çarpanlarıyla dengelemenizi sağlar.
+  - **Engellemesiz Paralel Gönderim:** Her cihaz kendi gönderim kilidiyle çalışır; yavaş veya bağlantısı kopmuş bir kablosuz cihaz diğer kontrolcüleri bekletmez.
+  - *Sınırlama:* Gerçek fiziksel tepki süresi her cihazın kendi donanımına, Bluetooth/Wi-Fi gecikmesine ve üçüncü parti SDK/sunucu hızına bağlıdır.
+
+- **7 Sağlayıcı Altyapısı (10 Cihaz Protokolü)**
+  | Protokol Anahtarı | Bağlantı | Hedef Uyumluluk Kapsamı |
+  | :--- | :--- | :--- |
+  | `ble_melk` | Bluetooth LE (GATT `FFF0/FFF3`) | MELK / OA21 / Magic Lantern 9 baytlık şerit LED'ler |
+  | `ble_elk` | Bluetooth LE (GATT `FFF0/FFF3`) | Standart ELK-BLEDOM 9 baytlık şerit LED'ler |
+  | `ble_triones` | Bluetooth LE (`FFD5/FFD9`, `FFE0/FFE1`) | Triones / HappyLighting 7 baytlık kontrolcüler |
+  | `ble_govee` | Bluetooth LE (Govee GATT) | 20 baytlık XOR paketli Govee BLE şeritler |
+  | `openrgb` | Yerel TCP (`127.0.0.1:6742`, ORGB v3) | Ayrı çalıştırılan [OpenRGB](https://openrgb.org/) SDK Server'ın sunduğu cihazlar |
+  | `wled` | Wi-Fi UDP DRGB (`21324`) ve HTTP JSON | WLED çalıştıran ESP32 / ESP8266 kontrolcüler |
+  | `govee_lan` | Wi-Fi UDP (`4001/4003`) | LAN Control özelliği açık Govee aydınlatmalar |
+  | `adalight` | USB Seri (`COMx`, `115200` baud) | Arduino / ESP32 / RP2040 Adalight uyumlu şeritler |
+  | `razer` | Yerel REST (`localhost:54235`) | Razer Synapse Chroma REST SDK üzerinden sunulan çevre birimleri |
+  | `msi` | İsteğe Bağlı SDK DLL | Kullanıcının resmi `MysticLight_SDK_x64.dll` dosyasını eklediği MSI anakartlar |
+
+  *Uyumluluk Notu:* Protokoller belgelenmiş üretici ve topluluk çerçeve formatlarına göre uygulanmıştır. Piyasadaki her donanım revizyonu ve yazılım sürümü tek tek fiziksel olarak test edilmemiştir; uyumluluk model ve firmware sürümüne göre değişebilir. Üçüncü parti yazılımlar (`OpenRGB`, `Razer Synapse`, `MSI Center`, `HWiNFO64`) KromNod ile birlikte dağıtılmaz; kullanmak isterseniz ayrıca kurmanız gerekir.
+
+- **24 Yerleşik Yazılım Efekti**
+  Sabit Renk, Nefes, Gökkuşağı Dalga, Spektrum Döngü, Üçlü Palet, Çift Geçiş, Şömine, Kuzey Işıkları, Gün Batımı, Okyanus, Kuyruklu Yıldız, Yıldız Parıltı, Nabız, Lav Akışı, Pastel Akış, Yeşil Nabız, Fırtına, Gece Sinema, Gün Işığı (`2700 K–6500 K`), Flaş/Strobe, Acil Çakar, **Sıcaklık Reaktif** (anlık CPU/GPU °C değerine göre renk), **Müzik Nabzı** (WASAPI sistem sesi geri döngüsü RMS seviyesi) ve **Ekran Uyumu** (birincil ekranın orta bölgesinden düşük çözünürlüklü GDI ortalama renk örneklemesi; DRM korumalı veya tam ekran özel içeriklerde siyah dönebilir).
+
+- **Salt Okunur Sistem İzleme (Fan Kontrolü Yok / Overclock Yok)**
+  - **Kesin Salt Okunur Garantisi:** KromNod içinde fan hızı değiştirme, fan eğrisi düzenleme, overclock (hız aşırtma), voltaj veya güç limiti değiştirme kodu **kesinlikle bulunmaz**.
+  - **Çekirdek Sürücüsü İçermez:** `WinRing0` veya `LibreHardwareMonitorLib` kullanılmaz.
+  - **Sensör Kaynakları:**
+    - NVIDIA GPU verileri, sistemde zaten kurulu olan resmi NVIDIA sürücüsünden (`nvml.dll`) yalnızca salt okunur `nvmlDeviceGet*` çağrılarıyla alınır.
+    - CPU kullanımı Windows `PerformanceCounter` (`readOnly: true`) ile okunur.
+    - Anakart kasa/CPU fan RPM ve CPU paket sıcaklığı için kullanıcı **HWiNFO64** uygulamasını *Shared Memory Support* açık şekilde ayrı çalıştırırsa KromNod bu verileri yalnızca okuma (`Read`) modunda gösterir.
+
+- **Arayüz ve Masaüstü Deneyimi**
+  - Koyu obsidyen ve açık tema, 6 vurgu paleti (Kehribar, Terakota, Gül Kurusu, Adaçayı, Kaşmir, Grafit), açılıp kapatılabilen düşük kare hızlı ortam aurası, Türkçe ve İngilizce dil desteği, sistem tepsisinden hızlı profil seçimi ve isteğe bağlı Windows başlangıcında başlatma (`HKCU\...\Run`).
+
+### İndirme ve Kurulum (Windows 10/11 64-bit)
+
+1. **Kurulum Sihirbazı (Önerilen):** [Releases](https://github.com/Warkrone34/KromNod/releases) sayfasından **`KromNod-Setup-x.x.x.exe`** dosyasını indirip çalıştırın. `%LOCALAPPDATA%\Programs\KromNod` klasörüne yönetici izni gerekmeden kurulur; Başlat Menüsü, varsayılan işaretli Masaüstü kısayolu ve Windows Uygulamalar kaldırma kaydı oluşturur.
+2. **Taşınabilir ZIP:** **`KromNod-Portable-x.x.x-win-x64.zip`** dosyasını çıkarıp doğrudan `KromNod.exe` çalıştırabilir veya **`Install.cmd`** ile tek tıkla kısayol ve kaldırma kaydı ekleyebilirsiniz.
+3. **Detaylı Kurulum ve Sorun Giderme Rehberi (TR & EN):** [docs/GUIDE.md](docs/GUIDE.md)
+
+*Gereksinimler:* Windows 10/11 (64-bit) ve Microsoft Edge WebView2 Runtime (Windows 11'de yerleşik gelir). Paket self-contained olduğu için ayrı .NET Desktop Runtime kurulumu gerekmez.
+
+*İmzasız Sürüm Notu:* Ticari olmayan bireysel projelerde ücretli kod imzalama sertifikası bulunmadığından Windows SmartScreen ilk açılışta *"Bilinmeyen yayımcı"* uyarısı gösterebilir. İndirdiğiniz paketi `SHA256SUMS.txt` ile doğrulayabilir veya doğrudan kaynak koddan kendiniz derleyebilirsiniz.
+
+### Kaynak Koddan Derleme
+
+Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download) gerektirir:
+
+```powershell
+# Self-contained win-x64, Portable ZIP, SHA256SUMS.txt ve
+# Inno Setup 6 (ISCC.exe) kuruluysa KromNod-Setup.exe üretir
+.\installer\build-release.ps1 -Version 1.0.1
+```
+
+#### İsteğe Bağlı MSI Mystic Light SDK Kurulumu
+Üçüncü parti tescilli ikili dosyalar bu depoda **dağıtılmaz**. MSI Center ile birlikte yerel MSI anakart kontrolü kullanmak için:
+1. Resmi `MysticLight_SDK_x64.dll` dosyasını doğrudan MSI'dan indirin.
+2. `KromNod.exe` ile aynı klasöre koyun.
+3. `LEDKeeper2.exe` ile Windows UIPI engeli olmadan haberleşebilmesi için KromNod'u Yönetici olarak başlatın.
+
+### Gizlilik ve Yerel Depolama
+KromNod hiçbir analitik, telemetri, reklam, bulut senkronizasyonu veya kullanıcı hesabı içermez. Tüm tercihler, kayıtlı renkler, profiller ve eklediğiniz cihaz adresleri yalnızca kendi bilgisayarınızda `%APPDATA%\KromNod\state.json` dosyasında saklanır. Ağ iletişimi yalnızca yerel makine/yerel ağ protokollerini (`OpenRGB`, `Razer Chroma`, `WLED`, `Govee LAN`) siz eklediğinizde gerçekleşir.
+
+### Yasal, Donanım Güvenliği ve Marka Bildirimi
+- **Garanti Reddi:** Yazılım "olduğu gibi" (as-is), herhangi bir garanti olmaksızın sunulur; kullanım sorumluluğu kullanıcıya aittir.
+- **Donanım Değişikliği Yok:** KromNod hiçbir zaman fan eğrilerini, fan devirlerini, saat frekanslarını (overclock), voltajları veya BIOS/EC ayarlarını değiştirmez.
+- **Ticari Markalar:** MSI, Mystic Light, Razer, Chroma, OpenRGB, WLED, Govee, ASUS, Corsair, Logitech, NVIDIA, HWiNFO ve Windows ilgili sahiplerinin ticari markalarıdır. KromNod bağımsız bir projedir; adı geçen şirketlerle herhangi bir bağlantısı, ortaklığı veya onayı yoktur.
+- **Üçüncü Parti Bileşenler:** Açık kaynak ve SDK lisans bildirimleri için [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) dosyasına bakın.
