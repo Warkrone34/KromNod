@@ -5,7 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Version = "1.0.4"
+$Version = "1.0.5"
 $AppName = "KromNod"
 $SourceDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not (Test-Path (Join-Path $SourceDir "KromNod.exe"))) {

@@ -16,6 +16,7 @@ Get-Process -Name "KromNod" | Stop-Process -Force
 Start-Sleep -Milliseconds 400
 
 Remove-ItemProperty -Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name "KromNod"
+schtasks.exe /delete /tn "KromNodAutoStart" /f 2>$null | Out-Null
 Remove-Item -Path "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\KromNod" -Recurse -Force
 Remove-Item -Path (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\KromNod.lnk") -Force
 Remove-Item -Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "KromNod.lnk") -Force

@@ -44,6 +44,7 @@ public partial class App : System.Windows.Application
         bool minimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
         _settings = new SettingsStoreService();
+        _settings.EnsureElevatedAutostartIfApplicable();
         _ble = new BleStripProvider();
         _openRgb = new OpenRgbProvider();
         _wled = new WledLanProvider();
@@ -76,27 +77,13 @@ public partial class App : System.Windows.Application
             bool msiOk = await _msi.InitializeAsync();
             if (msiOk)
             {
-                string boardTitle = !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel)
-                    ? $"MSI {pcInfo.MotherboardModel}"
-                    : "MSI Mystic Light";
-                var existing = _settings.State.Devices.FirstOrDefault(d => d.Protocol == "msi");
-                if (existing == null)
-                {
-                    _settings.State.Devices.Insert(0, new UniversalLightDevice
-                    {
-                        Id = "msi-board",
-                        Name = boardTitle,
-                        Protocol = "msi",
-                        Address = "sdk",
-                        ZoneOrder = 0,
-                        Enabled = true
-                    });
-                }
-                else if (existing.Name == "MSI Mystic Light" && !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel))
-                {
-                    existing.Name = boardTitle;
-                }
-                _settings.Save();
+                RegisterMsiDevice(pcInfo);
+            }
+            else if (_monitor?.IsElevated == true)
+            {
+                // On cold Windows boot, MSI Center's LEDKeeper2 service may finish starting 10-45s after logon.
+                // Retry automatically in background so PC fans sync without any user clicks.
+                _ = StartMsiColdBootRetryAsync(pcInfo);
             }
         });
 
@@ -160,6 +147,51 @@ public partial class App : System.Windows.Application
         await Task.WhenAll(new Task[] { msiTask, openRgbTask, razerTask }.Concat(bleTasks));
         _sync.ForceSyncNow();
         _window?.PushState();
+    }
+
+    private void RegisterMsiDevice(DetectedPcLightingInfo pcInfo)
+    {
+        if (_settings == null) return;
+        string boardTitle = !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel)
+            ? $"MSI {pcInfo.MotherboardModel}"
+            : "MSI Mystic Light";
+        var existing = _settings.State.Devices.FirstOrDefault(d => d.Protocol == "msi");
+        if (existing == null)
+        {
+            _settings.State.Devices.Insert(0, new UniversalLightDevice
+            {
+                Id = "msi-board",
+                Name = boardTitle,
+                Protocol = "msi",
+                Address = "sdk",
+                ZoneOrder = 0,
+                Enabled = true
+            });
+        }
+        else if (existing.Name == "MSI Mystic Light" && !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel))
+        {
+            existing.Name = boardTitle;
+        }
+        _settings.Save();
+    }
+
+    private async Task StartMsiColdBootRetryAsync(DetectedPcLightingInfo pcInfo)
+    {
+        if (_msi == null || _sync == null) return;
+        var token = _cts?.Token ?? CancellationToken.None;
+        for (int i = 0; i < 12; i++)
+        {
+            if (token.IsCancellationRequested || _msi.Connected) return;
+            try { await Task.Delay(5000, token); } catch { return; }
+            if (token.IsCancellationRequested || _msi.Connected) return;
+            if (await _msi.InitializeAsync())
+            {
+                RegisterMsiDevice(pcInfo);
+                _sync.ForceSyncNow();
+                _window?.PushState();
+                return;
+            }
+        }
     }
 
     private void ListenLoop(CancellationToken ct)

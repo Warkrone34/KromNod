@@ -1,4 +1,8 @@
+using System.Diagnostics;
 using System.IO;
+using System.Security;
+using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 using KromNod.Models;
 using Microsoft.Win32;
@@ -9,6 +13,7 @@ public sealed class SettingsStoreService
 {
     private const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "KromNod";
+    private const string ElevatedTaskName = "KromNodAutoStart";
 
     private readonly string _path;
     private readonly object _lock = new();
@@ -97,8 +102,104 @@ public sealed class SettingsStoreService
         }
     }
 
+    public static bool IsProcessElevated()
+    {
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    private static int RunSchtasks(string arguments)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", arguments)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            });
+            if (p == null) return -1;
+            if (!p.WaitForExit(4000)) { try { p.Kill(); } catch { } return -1; }
+            return p.ExitCode;
+        }
+        catch { return -1; }
+    }
+
+    public static bool IsElevatedTaskRegistered() =>
+        RunSchtasks($"/query /tn \"{ElevatedTaskName}\"") == 0;
+
+    private static bool RegisterElevatedTask(string exePath)
+    {
+        string? tempXml = null;
+        try
+        {
+            string user = WindowsIdentity.GetCurrent().Name;
+            string workDir = Path.GetDirectoryName(exePath) ?? "";
+            string xml = $@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{SecurityElement.Escape(user)}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id=""Author"">
+      <UserId>{SecurityElement.Escape(user)}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context=""Author"">
+    <Exec>
+      <Command>{SecurityElement.Escape(exePath)}</Command>
+      <Arguments>--minimized</Arguments>
+      <WorkingDirectory>{SecurityElement.Escape(workDir)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>";
+            tempXml = Path.Combine(Path.GetTempPath(), $"KromNodTask_{Environment.ProcessId}.xml");
+            File.WriteAllText(tempXml, xml, Encoding.Unicode);
+            return RunSchtasks($"/create /tn \"{ElevatedTaskName}\" /xml \"{tempXml}\" /f") == 0;
+        }
+        catch { return false; }
+        finally
+        {
+            if (tempXml != null) { try { File.Delete(tempXml); } catch { } }
+        }
+    }
+
+    private static void DeleteRunKey()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            k?.DeleteValue(ValueName, false);
+        }
+        catch { }
+    }
+
     public static bool IsAutostartRegistered()
     {
+        if (IsElevatedTaskRegistered()) return true;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey, false);
@@ -107,15 +208,39 @@ public sealed class SettingsStoreService
         catch { return false; }
     }
 
+    /// <summary>
+    /// When running elevated and autostart is enabled, automatically upgrades HKCU\Run
+    /// to an elevated Task Scheduler logon entry so future reboots require zero UAC prompts.
+    /// </summary>
+    public void EnsureElevatedAutostartIfApplicable()
+    {
+        if (!State.AutostartEnabled || !IsProcessElevated()) return;
+        if (Environment.ProcessPath is not { } exe) return;
+        if (RegisterElevatedTask(exe))
+            DeleteRunKey();
+    }
+
     public bool SetAutostart(bool enable)
     {
         try
         {
-            using var k = Registry.CurrentUser.OpenSubKey(RunKey, true) ?? Registry.CurrentUser.CreateSubKey(RunKey, true);
             if (enable && Environment.ProcessPath is { } exe)
-                k.SetValue(ValueName, $"\"{exe}\" --minimized");
+            {
+                if (IsProcessElevated() && RegisterElevatedTask(exe))
+                {
+                    DeleteRunKey();
+                }
+                else
+                {
+                    using var k = Registry.CurrentUser.OpenSubKey(RunKey, true) ?? Registry.CurrentUser.CreateSubKey(RunKey, true);
+                    k.SetValue(ValueName, $"\"{exe}\" --minimized");
+                }
+            }
             else
-                k.DeleteValue(ValueName, false);
+            {
+                DeleteRunKey();
+                RunSchtasks($"/delete /tn \"{ElevatedTaskName}\" /f");
+            }
             State.AutostartEnabled = enable;
             Save();
             return true;
