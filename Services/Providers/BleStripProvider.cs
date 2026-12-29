@@ -55,6 +55,8 @@ public sealed class BleStripProvider : ILightingProvider
 
     private readonly ConcurrentDictionary<string, Conn> _conns = new();
     private readonly ConcurrentDictionary<ulong, DiscoveredBleItem> _discovered = new();
+    private readonly ConcurrentDictionary<ulong, BluetoothAddressType> _addrTypes = new();
+    private readonly ConcurrentDictionary<ulong, UniversalLightDevice> _wanted = new();
     private BluetoothLEAdvertisementWatcher? _watcher;
     private volatile bool _isScanning;
     private bool _disposed;
@@ -62,6 +64,7 @@ public sealed class BleStripProvider : ILightingProvider
     public string ProviderKey => "ble";
     public bool IsScanning => _isScanning;
     public event Action? Changed;
+    public event Action<UniversalLightDevice>? DeviceConnected;
 
     public bool HandlesProtocol(string protocol) =>
         protocol is "ble_melk" or "ble_elk" or "ble_triones" or "ble_govee";
@@ -126,6 +129,13 @@ public sealed class BleStripProvider : ILightingProvider
 
     private void OnAdvReceived(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
     {
+        _addrTypes[args.BluetoothAddress] = args.BluetoothAddressType;
+
+        if (_wanted.TryGetValue(args.BluetoothAddress, out var wantedDev) && !IsConnected(wantedDev))
+        {
+            _ = ConnectAsync(wantedDev);
+        }
+
         string name = args.Advertisement.LocalName?.Trim() ?? "";
         bool hasKnownSvc = args.Advertisement.ServiceUuids.Any(u => KnownServices.Contains(u));
         bool nameMatch = !string.IsNullOrEmpty(name) &&
@@ -193,15 +203,24 @@ public sealed class BleStripProvider : ILightingProvider
 
         try
         {
-            var bleDev = await BluetoothLEDevice.FromBluetoothAddressAsync(btAddr);
+            // Magic Lantern / MELK strips advertise a random (non-public) BLE address and are not cached by Windows after a cold boot until heard by a watcher.
+            BluetoothLEDevice? bleDev = null;
+            if (_addrTypes.TryGetValue(btAddr, out var knownType))
+                bleDev = await BluetoothLEDevice.FromBluetoothAddressAsync(btAddr, knownType);
+            bleDev ??= await BluetoothLEDevice.FromBluetoothAddressAsync(btAddr, BluetoothAddressType.Random)
+                       ?? await BluetoothLEDevice.FromBluetoothAddressAsync(btAddr, BluetoothAddressType.Public)
+                       ?? await BluetoothLEDevice.FromBluetoothAddressAsync(btAddr);
             if (bleDev == null)
             {
+                _wanted[btAddr] = device;
+                if (!_isScanning) StartScan(12);
                 conn.Connected = false;
                 device.Connected = false;
-                device.StatusNote = "Unreachable";
+                device.StatusNote = "Unreachable"; DiagLog.Write($"BLE {device.Name}: unreachable (warming BLE cache via scan)");
                 Changed?.Invoke();
                 return false;
             }
+            _wanted.TryRemove(btAddr, out _);
 
             // Keep GATT session actively maintained so Windows BLE stays responsive
             GattSession? session = null;
@@ -247,7 +266,7 @@ public sealed class BleStripProvider : ILightingProvider
                 bleDev.Dispose();
                 conn.Connected = false;
                 device.Connected = false;
-                device.StatusNote = "No compatible GATT characteristic";
+                device.StatusNote = "No compatible GATT characteristic"; DiagLog.Write($"BLE {device.Name}: no compatible GATT characteristic (busy with another app/phone?)");
                 Changed?.Invoke();
                 return false;
             }
@@ -260,10 +279,12 @@ public sealed class BleStripProvider : ILightingProvider
             conn.WriteNoResp = targetChar.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse);
             conn.Connected = true;
             device.Connected = true;
-            device.StatusNote = conn.WriteNoResp ? "Connected (Fast)" : "Connected";
+            device.StatusNote = conn.WriteNoResp ? "Connected (Fast)" : "Connected"; DiagLog.Write($"BLE {device.Name}: connected");
 
-            // Normalize hardware brightness to 100% on connect so mixed MELK/ELK strips match
+            // Normalize hardware brightness to 100% on connect so mixed MELK/ELK strips match,
+            // then notify SyncEngine so the last saved color/effect is pushed immediately.
             _ = SendBrightnessAsync(device, 100);
+            DeviceConnected?.Invoke(device);
 
             bleDev.ConnectionStatusChanged += (d, _) =>
             {
@@ -271,7 +292,7 @@ public sealed class BleStripProvider : ILightingProvider
                 {
                     conn.Connected = false;
                     device.Connected = false;
-                    device.StatusNote = "Disconnected";
+                    device.StatusNote = "Disconnected"; DiagLog.Write($"BLE {device.Name}: disconnected");
                     Changed?.Invoke();
                 }
             };
@@ -283,7 +304,7 @@ public sealed class BleStripProvider : ILightingProvider
         {
             conn.Connected = false;
             device.Connected = false;
-            device.StatusNote = "Connection failed";
+            device.StatusNote = "Connection failed"; DiagLog.Write($"BLE {device.Name}: connection exception");
             Changed?.Invoke();
             return false;
         }

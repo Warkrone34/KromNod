@@ -85,8 +85,44 @@ public sealed class SettingsStoreService
             });
         }
 
+        s.Groups ??= new();
+        s.Palettes ??= new();
+        if (s.Groups.Count == 0)
+        {
+            s.Groups.Add(new LightGroup { Id = "g-outer" });
+            s.Groups.Add(new LightGroup { Id = "g-inner" });
+        }
+        foreach (var d in s.Devices)
+            if (string.IsNullOrEmpty(d.GroupId) || s.Groups.All(g => g.Id != d.GroupId))
+                d.GroupId = DefaultGroupFor(d.Protocol);
+
+        if (s.Palettes.Count == 0)
+        {
+            static ColorPalette P(string id, string name, string o1, string o2, string o3, string i1, string i2, string i3) => new()
+            {
+                Id = id, Name = name, Source = "preset",
+                Entries =
+                {
+                    new PaletteEntry { Target = "group:g-outer", PrimaryHex = o1, SecondaryHex = o2, TertiaryHex = o3 },
+                    new PaletteEntry { Target = "group:g-inner", PrimaryHex = i1, SecondaryHex = i2, TertiaryHex = i3 }
+                }
+            };
+            s.Palettes.AddRange(new[]
+            {
+                P("pal-amber", "Kehribar Uyum", "#ECA946", "#EE8568", "#D8C1A2", "#EE8568", "#EB92A6", "#ECA946"),
+                P("pal-ocean", "Okyanus", "#5EC7D4", "#7EB2F0", "#7EC99F", "#7EB2F0", "#5EC7D4", "#B9A6F0"),
+                P("pal-sunset", "Gün Batımı", "#EE8568", "#ECA946", "#EB92A6", "#EB92A6", "#EE8568", "#ECA946"),
+                P("pal-forest", "Orman", "#7EC99F", "#5EC7D4", "#D8C1A2", "#5EC7D4", "#7EC99F", "#ECA946"),
+                P("pal-rose", "Gül Kurusu", "#EB92A6", "#D8C1A2", "#EE8568", "#D8C1A2", "#EB92A6", "#EE8568"),
+                P("pal-ice", "Buz", "#BFE3FF", "#7EB2F0", "#5EC7D4", "#7EB2F0", "#BFE3FF", "#5EC7D4")
+            });
+        }
+
         s.AutostartEnabled = IsAutostartRegistered();
     }
+
+    public static string DefaultGroupFor(string protocol) =>
+        protocol is "msi" or "openrgb" ? "g-inner" : "g-outer";
 
     public void Save()
     {

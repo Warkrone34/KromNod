@@ -462,3 +462,38 @@ input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer;
 .modal-acts { display: flex; justify-content: flex-end; gap: 8px; }
 .toast { position: fixed; bottom: 18px; right: 22px; background: var(--bg-elevated); border: 1px solid var(--border); color: var(--text-primary); padding: 9px 14px; border-radius: 10px; font-size: 12px; z-index: 50; }
 .toast[hidden] { display: none; }
+
+/* ---------- Zones (per-device colors), groups & palettes ---------- */
+.zone-hint { margin: -4px 0 10px; }
+.zone-groups { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.zone-list { display: flex; flex-direction: column; gap: 6px; }
+.zone-row {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) auto auto; gap: 8px; align-items: center;
+  padding: 8px 10px; background: var(--bg-inner); border: 1px solid var(--border); border-radius: 10px;
+}
+.zone-row.group { border-color: var(--accent); background: var(--accent-soft); }
+.zone-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.zone-name .t { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zone-name .s { font-size: 10.5px; color: var(--text-secondary); }
+.zone-name .dot { flex-shrink: 0; }
+.zone-colors { display: flex; gap: 5px; align-items: center; }
+.zone-colors input[type="color"] {
+  width: 30px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 7px; background: none; cursor: pointer;
+}
+.zone-colors input[type="color"].inherit { opacity: 0.45; }
+.zone-actions { display: flex; gap: 5px; align-items: center; justify-content: flex-end; }
+.zone-actions select, .zone-grp-sel {
+  background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 7px; padding: 4px 6px; font-size: 11px; max-width: 120px;
+}
+.palette-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.palette {
+  padding: 10px; background: var(--bg-inner); border: 1px solid var(--border); border-radius: 10px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.palette-strips { display: flex; flex-direction: column; gap: 4px; }
+.palette-strip { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--text-secondary); }
+.palette-strip .bar { flex: 1; height: 7px; border-radius: 999px; }
+.palette-strip .lbl { width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-name { font-size: 12px; font-weight: 600; }
+.palette-actions { display: flex; gap: 5px; flex-wrap: wrap; }

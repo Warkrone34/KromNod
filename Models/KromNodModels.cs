@@ -59,6 +59,11 @@ public sealed class UniversalLightDevice
     public double CalR { get; set; } = 1.0;            // 0.2..1.5
     public double CalG { get; set; } = 1.0;
     public double CalB { get; set; } = 1.0;
+    public string GroupId { get; set; } = "";         // g-outer | g-inner | custom group id
+    public bool UseOwnColors { get; set; } = false;    // per-zone palette colors; effect/speed/phase stay globally synchronized
+    public string OwnPrimaryHex { get; set; } = "";
+    public string OwnSecondaryHex { get; set; } = "";
+    public string OwnTertiaryHex { get; set; } = "";
     public LightingParams State { get; set; } = new();
 
     [JsonIgnore]
@@ -96,6 +101,28 @@ public sealed class ScenePreset
     public int Kelvin { get; set; } = 4200;
 }
 
+public sealed class LightGroup
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = ""; // empty on built-in groups => UI shows localized default
+}
+
+public sealed class PaletteEntry
+{
+    public string Target { get; set; } = ""; // group:<id> | device:<id>
+    public string PrimaryHex { get; set; } = "#ECA946";
+    public string SecondaryHex { get; set; } = "#5EC7D4";
+    public string TertiaryHex { get; set; } = "#EE8568";
+}
+
+public sealed class ColorPalette
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "";
+    public string Source { get; set; } = "user"; // user | preset
+    public List<PaletteEntry> Entries { get; set; } = new();
+}
+
 public sealed class ProviderEndpoints
 {
     public string OpenRgbHost { get; set; } = "127.0.0.1";
@@ -120,6 +147,8 @@ public sealed class AppState
     public List<UniversalLightDevice> Devices { get; set; } = new();
     public List<SavedColorItem> SavedColors { get; set; } = new();
     public List<ScenePreset> Presets { get; set; } = new();
+    public List<LightGroup> Groups { get; set; } = new();
+    public List<ColorPalette> Palettes { get; set; } = new();
 }
 
 public sealed class DiscoveredBleItem

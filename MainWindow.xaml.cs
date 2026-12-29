@@ -219,6 +219,8 @@ public partial class MainWindow : Window
 
     public void PushState()
     {
+        foreach (var d in _settings.State.Devices)
+            if (string.IsNullOrEmpty(d.GroupId)) d.GroupId = SettingsStoreService.DefaultGroupFor(d.Protocol);
         RebuildPresetMenu();
         Post(new
         {
@@ -249,6 +251,7 @@ public partial class MainWindow : Window
         var p = _settings.State.Presets.FirstOrDefault(x => x.Id == id);
         if (p == null) return;
         _settings.State.ActivePresetId = p.Id;
+        ClearOwnColors();
         ApplyParams(_settings.State.GlobalState, p);
         if (_settings.State.SyncAll)
             foreach (var d in _settings.State.Devices) ApplyParams(d.State, p);
@@ -385,6 +388,7 @@ public partial class MainWindow : Window
                             Address = r.GetProperty("address").GetString()?.Trim() ?? "",
                             LedCount = r.TryGetProperty("ledCount", out var lc) ? Math.Clamp(lc.GetInt32(), 1, 300) : 30,
                             ZoneOrder = _settings.State.Devices.Count,
+                            GroupId = SettingsStoreService.DefaultGroupFor(r.GetProperty("protocol").GetString() ?? "ble_melk"),
                             Enabled = true
                         };
                         _settings.State.Devices.Add(dev);
@@ -504,14 +508,8 @@ public partial class MainWindow : Window
                 case "connectMsi":
                     {
                         bool ok = await _msi.InitializeAsync();
-                        if (ok && _settings.State.Devices.All(d => d.Protocol != "msi"))
-                        {
-                            _settings.State.Devices.Insert(0, new UniversalLightDevice
-                            {
-                                Id = "msi-board", Name = "MSI Mystic Light", Protocol = "msi", Address = "sdk", ZoneOrder = 0
-                            });
-                            _settings.Save();
-                        }
+                        if (ok && System.Windows.Application.Current is App appInst2)
+                            appInst2.RegisterMsiDevice(_pcInfo);
                         Post(new { type = "toast", message = _msi.StatusMessage });
                         PushState();
                         break;
@@ -550,9 +548,234 @@ public partial class MainWindow : Window
                         catch { }
                     }
                     break;
+
+                default:
+                    if (HandleZoneAction(act, r))
+                    {
+                        _settings.Save();
+                        _sync.ForceSyncNow();
+                        PushState();
+                    }
+                    break;
             }
         }
         catch { }
+    }
+
+    private static readonly System.Collections.Generic.HashSet<string> ColorEffects = new()
+    {
+        "static", "breathing", "dual_fade", "tri_palette", "comet", "twinkle", "heartbeat", "strobe", "audio_pulse"
+    };
+
+    private static string HexOr(JsonElement r, string name, string? fallback)
+    {
+        if (r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+            && v.GetString() is { } s && System.Text.RegularExpressions.Regex.IsMatch(s, "^#[0-9A-Fa-f]{6}$"))
+            return s.ToUpperInvariant();
+        return fallback ?? "";
+    }
+
+    private (string P, string S, string T) EffectiveColors(UniversalLightDevice d)
+    {
+        var st = _settings.State.SyncAll ? _settings.State.GlobalState : d.State;
+        return d.UseOwnColors
+            ? (string.IsNullOrEmpty(d.OwnPrimaryHex) ? st.PrimaryHex : d.OwnPrimaryHex,
+               string.IsNullOrEmpty(d.OwnSecondaryHex) ? st.SecondaryHex : d.OwnSecondaryHex,
+               string.IsNullOrEmpty(d.OwnTertiaryHex) ? st.TertiaryHex : d.OwnTertiaryHex)
+            : (st.PrimaryHex, st.SecondaryHex, st.TertiaryHex);
+    }
+
+    private void SetOwnColors(UniversalLightDevice d, string? p, string? s, string? t)
+    {
+        var eff = EffectiveColors(d);
+        d.OwnPrimaryHex = string.IsNullOrEmpty(p) ? eff.P : p;
+        d.OwnSecondaryHex = string.IsNullOrEmpty(s) ? eff.S : s;
+        d.OwnTertiaryHex = string.IsNullOrEmpty(t) ? eff.T : t;
+        d.UseOwnColors = true;
+    }
+
+    private void ClearOwnColors()
+    {
+        foreach (var d in _settings.State.Devices) d.UseOwnColors = false;
+    }
+
+    /// <summary>Palette-driven effects need a color-using effect, otherwise zone colors would be invisible.</summary>
+    private void EnsureColorEffect()
+    {
+        var g = _settings.State.GlobalState;
+        g.Power = true;
+        if (!ColorEffects.Contains(g.Effect)) g.Effect = "static";
+        foreach (var d in _settings.State.Devices)
+        {
+            d.State.Power = true;
+            if (!ColorEffects.Contains(d.State.Effect)) d.State.Effect = "static";
+        }
+    }
+
+    private List<PaletteEntry> SnapshotPalette()
+    {
+        var entries = new List<PaletteEntry>();
+        foreach (var grp in _settings.State.Groups)
+        {
+            var members = _settings.State.Devices.Where(d => d.GroupId == grp.Id).ToList();
+            if (members.Count == 0) continue;
+            var e0 = EffectiveColors(members[0]);
+            entries.Add(new PaletteEntry { Target = $"group:{grp.Id}", PrimaryHex = e0.P, SecondaryHex = e0.S, TertiaryHex = e0.T });
+            foreach (var d in members.Skip(1))
+            {
+                var e = EffectiveColors(d);
+                if (e != e0)
+                    entries.Add(new PaletteEntry { Target = $"device:{d.Id}", PrimaryHex = e.P, SecondaryHex = e.S, TertiaryHex = e.T });
+            }
+        }
+        return entries;
+    }
+
+    private void ApplyPaletteEntries(ColorPalette pal)
+    {
+        foreach (var e in pal.Entries.Where(x => x.Target.StartsWith("group:")))
+        {
+            string gid = e.Target[6..];
+            foreach (var d in _settings.State.Devices.Where(d => d.GroupId == gid))
+                SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
+        }
+        foreach (var e in pal.Entries.Where(x => x.Target.StartsWith("device:")))
+        {
+            var d = _settings.State.Devices.FirstOrDefault(x => x.Id == e.Target[7..]);
+            if (d != null) SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
+        }
+        EnsureColorEffect();
+    }
+
+    /// <summary>Zone / group / palette actions. Returns true when state changed.</summary>
+    private bool HandleZoneAction(string act, JsonElement r)
+    {
+        var st = _settings.State;
+        string Str(string n) => r.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        UniversalLightDevice? Dev(string id) => st.Devices.FirstOrDefault(x => x.Id == id);
+
+        switch (act)
+        {
+            case "setDeviceColors":
+                {
+                    var d = Dev(Str("id"));
+                    if (d == null) return false;
+                    bool own = !r.TryGetProperty("useOwn", out var uo) || uo.GetBoolean();
+                    if (!own) { d.UseOwnColors = false; return true; }
+                    SetOwnColors(d, HexOr(r, "primaryHex", null), HexOr(r, "secondaryHex", null), HexOr(r, "tertiaryHex", null));
+                    EnsureColorEffect();
+                    return true;
+                }
+
+            case "setGroupColors":
+                {
+                    string gid = Str("groupId");
+                    foreach (var d in st.Devices.Where(x => x.GroupId == gid))
+                        SetOwnColors(d, HexOr(r, "primaryHex", null), HexOr(r, "secondaryHex", null), HexOr(r, "tertiaryHex", null));
+                    EnsureColorEffect();
+                    return true;
+                }
+
+            case "setDeviceGroup":
+                {
+                    var d = Dev(Str("id"));
+                    string gid = Str("groupId");
+                    if (d == null || st.Groups.All(g => g.Id != gid)) return false;
+                    d.GroupId = gid;
+                    return true;
+                }
+
+            case "addGroup":
+                {
+                    string name = Str("name").Trim();
+                    if (name.Length == 0 || st.Groups.Count >= 12) return false;
+                    st.Groups.Add(new LightGroup { Name = name[..Math.Min(name.Length, 32)] });
+                    return true;
+                }
+
+            case "renameGroup":
+                {
+                    var g = st.Groups.FirstOrDefault(x => x.Id == Str("id"));
+                    string name = Str("name").Trim();
+                    if (g == null || name.Length == 0) return false;
+                    g.Name = name[..Math.Min(name.Length, 32)];
+                    return true;
+                }
+
+            case "deleteGroup":
+                {
+                    string gid = Str("id");
+                    if (st.Groups.Count <= 1 || st.Groups.All(g => g.Id != gid)) return false;
+                    st.Groups.RemoveAll(g => g.Id == gid);
+                    string fallback = st.Groups[0].Id;
+                    foreach (var d in st.Devices.Where(x => x.GroupId == gid)) d.GroupId = fallback;
+                    return true;
+                }
+
+            case "copyColors":
+                {
+                    var src = Dev(Str("fromId"));
+                    if (src == null) return false;
+                    var c = EffectiveColors(src);
+                    string toId = Str("toId"), toGroup = Str("toGroupId");
+                    var targets = toGroup.Length > 0
+                        ? st.Devices.Where(x => x.GroupId == toGroup && x.Id != src.Id).ToList()
+                        : st.Devices.Where(x => x.Id == toId && x.Id != src.Id).ToList();
+                    if (targets.Count == 0) return false;
+                    foreach (var t in targets) SetOwnColors(t, c.P, c.S, c.T);
+                    EnsureColorEffect();
+                    return true;
+                }
+
+            case "clearOwnColors":
+                ClearOwnColors();
+                return true;
+
+            case "savePalette":
+                {
+                    string name = Str("name").Trim();
+                    if (name.Length == 0 || st.Palettes.Count >= 40) return false;
+                    st.Palettes.Insert(0, new ColorPalette { Name = name[..Math.Min(name.Length, 32)], Entries = SnapshotPalette() });
+                    return true;
+                }
+
+            case "updatePalette":
+                {
+                    var p = st.Palettes.FirstOrDefault(x => x.Id == Str("id"));
+                    if (p == null) return false;
+                    p.Entries = SnapshotPalette();
+                    p.Source = "user";
+                    return true;
+                }
+
+            case "duplicatePalette":
+                {
+                    var p = st.Palettes.FirstOrDefault(x => x.Id == Str("id"));
+                    if (p == null || st.Palettes.Count >= 40) return false;
+                    string baseName = string.IsNullOrWhiteSpace(Str("name")) ? p.Name + " (2)" : Str("name").Trim();
+                    st.Palettes.Insert(0, new ColorPalette
+                    {
+                        Name = baseName,
+                        Entries = p.Entries.Select(e => new PaletteEntry
+                        {
+                            Target = e.Target, PrimaryHex = e.PrimaryHex, SecondaryHex = e.SecondaryHex, TertiaryHex = e.TertiaryHex
+                        }).ToList()
+                    });
+                    return true;
+                }
+
+            case "deletePalette":
+                return st.Palettes.RemoveAll(x => x.Id == Str("id")) > 0;
+
+            case "applyPalette":
+                {
+                    var p = st.Palettes.FirstOrDefault(x => x.Id == Str("id"));
+                    if (p == null) return false;
+                    ApplyPaletteEntries(p);
+                    return true;
+                }
+        }
+        return false;
     }
 
     private static bool TryStartLocalOpenRgbServer()
@@ -590,6 +813,11 @@ public partial class MainWindow : Window
         if (r.TryGetProperty("speed", out var sp)) target.Speed = Math.Clamp(sp.GetInt32(), 1, 100);
         if (r.TryGetProperty("waveSpread", out var ws)) target.WaveSpread = Math.Clamp(ws.GetInt32(), 0, 100);
         if (r.TryGetProperty("kelvin", out var kv)) target.Kelvin = Math.Clamp(kv.GetInt32(), 2700, 6500);
+
+        // Picking a main color means "all lights": per-zone palette colors are cleared so the choice is visible everywhere.
+        if ((targetId == "all" || _settings.State.SyncAll) &&
+            (r.TryGetProperty("primaryHex", out _) || r.TryGetProperty("secondaryHex", out _) || r.TryGetProperty("tertiaryHex", out _)))
+            ClearOwnColors();
 
         if (targetId == "all" || _settings.State.SyncAll)
         {

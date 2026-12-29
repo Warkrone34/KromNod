@@ -282,7 +282,175 @@ function renderAll() {
     };
     accGrid.appendChild(b);
   }
+  renderZonesAndPalettes();
   renderOnboarding();
+}
+
+// ---------- Zones, groups & palettes ----------
+let zoneSig = "";
+
+function grpName(g) { return g.name || t(g.id === "g-outer" ? "grpOuter" : "grpInner"); }
+function palName(p) { return p.source === "preset" && I18N[lang()]["pal_" + p.id] ? t("pal_" + p.id) : p.name; }
+
+function devEff(d) {
+  const app = serverData.appState;
+  const st = app.syncAll ? app.globalState : (d.state || app.globalState);
+  if (!d.useOwnColors) return [st.primaryHex, st.secondaryHex, st.tertiaryHex];
+  return [d.ownPrimaryHex || st.primaryHex, d.ownSecondaryHex || st.secondaryHex, d.ownTertiaryHex || st.tertiaryHex];
+}
+
+function zonesSignature() {
+  const app = serverData.appState;
+  return JSON.stringify([
+    app.groups, app.palettes, app.syncAll, lang(),
+    app.globalState.primaryHex, app.globalState.secondaryHex, app.globalState.tertiaryHex,
+    (app.devices || []).map(d => [d.id, d.name, d.groupId, d.useOwnColors, d.ownPrimaryHex, d.ownSecondaryHex, d.ownTertiaryHex, !!d.connected, d.zoneOrder])
+  ]);
+}
+
+function colorInputs(cols, titles, inherit, onInput) {
+  const wrap = document.createElement("div");
+  wrap.className = "zone-colors";
+  cols.forEach((hex, i) => {
+    const inp = document.createElement("input");
+    inp.type = "color";
+    inp.value = hex.toLowerCase();
+    inp.title = `${titles[i]} ${hex}`;
+    if (inherit) inp.classList.add("inherit");
+    let timer = null;
+    inp.oninput = () => { clearTimeout(timer); timer = setTimeout(() => onInput(i, inp.value.toUpperCase()), 45); };
+    wrap.appendChild(inp);
+  });
+  return wrap;
+}
+
+function renderZonesAndPalettes() {
+  const zg = document.getElementById("zone-groups");
+  if (!zg || !serverData) return;
+  const sig = zonesSignature();
+  if (sig === zoneSig) return;
+  zoneSig = sig;
+
+  const app = serverData.appState;
+  const slotTitles = [t("slotPrimary"), t("slotSecondary"), t("slotTertiary")];
+  const slotKeys = ["primaryHex", "secondaryHex", "tertiaryHex"];
+  const ownKeys = ["ownPrimaryHex", "ownSecondaryHex", "ownTertiaryHex"];
+  const devs = (app.devices || []).slice().sort((a, b) => a.zoneOrder - b.zoneOrder);
+  const groups = app.groups || [];
+
+  // Group rows (set one color for all members)
+  zg.innerHTML = "";
+  for (const g of groups) {
+    const members = devs.filter(d => d.groupId === g.id);
+    if (members.length === 0) continue;
+    const eff = devEff(members[0]);
+    const row = document.createElement("div");
+    row.className = "zone-row group";
+    const nm = document.createElement("div");
+    nm.className = "zone-name";
+    nm.innerHTML = `<div><div class="t">${esc(grpName(g))}</div><div class="s">${members.length} ${t("zonesCount")}</div></div>`;
+    const cols = colorInputs(eff, slotTitles, false, (i, hex) => {
+      for (const d of members) { d.useOwnColors = true; slotKeys.forEach((k, j) => { d[ownKeys[j]] = j === i ? hex : devEff(d)[j]; }); }
+      zoneSig = zonesSignature();
+      const m = { action: "setGroupColors", groupId: g.id }; m[slotKeys[i]] = hex; send(m);
+    });
+    const act = document.createElement("div");
+    act.className = "zone-actions";
+    act.innerHTML = `<button class="btn btn-sm btn-secondary" data-a="ren">${t("rename")}</button>` +
+      (groups.length > 1 ? `<button class="btn btn-sm btn-danger" data-a="del">×</button>` : "");
+    act.querySelector('[data-a="ren"]').onclick = async () => { const n = await openModal(t("modalGroupTitle")); if (n && n.trim()) send({ action: "renameGroup", id: g.id, name: n.trim() }); };
+    const del = act.querySelector('[data-a="del"]');
+    if (del) del.onclick = () => send({ action: "deleteGroup", id: g.id });
+    row.append(nm, cols, act);
+    zg.appendChild(row);
+  }
+  const addG = document.createElement("button");
+  addG.className = "btn btn-sm btn-secondary";
+  addG.textContent = t("addGroup");
+  addG.onclick = async () => { const n = await openModal(t("modalGroupTitle")); if (n && n.trim()) send({ action: "addGroup", name: n.trim() }); };
+  zg.appendChild(addG);
+
+  // Zone rows (one per device / fan header)
+  const zl = document.getElementById("zone-list");
+  zl.innerHTML = "";
+  if (devs.length === 0) zl.innerHTML = `<div class="empty">${t("noDevices")}</div>`;
+  for (const d of devs) {
+    const eff = devEff(d);
+    const row = document.createElement("div");
+    row.className = "zone-row";
+    const nm = document.createElement("div");
+    nm.className = "zone-name";
+    nm.innerHTML = `<span class="dot ${d.connected ? "ok" : ""}"></span><div style="min-width:0"><div class="t">${esc(d.name)}</div><div class="s">${esc(d.protocol.toUpperCase())}${d.useOwnColors ? " · " + t("ownColor") : ""}</div></div>`;
+    nm.querySelector(".t").ondblclick = async () => { const n = await openModal(t("modalZoneTitle")); if (n && n.trim()) send({ action: "updateDevice", id: d.id, name: n.trim() }); };
+    const cols = colorInputs(eff, slotTitles, !d.useOwnColors, (i, hex) => {
+      d.useOwnColors = true;
+      const cur = devEff(d);
+      slotKeys.forEach((k, j) => { d[ownKeys[j]] = j === i ? hex : cur[j]; });
+      zoneSig = zonesSignature();
+      const m = { action: "setDeviceColors", id: d.id, useOwn: true }; m[slotKeys[i]] = hex; send(m);
+    });
+
+    const act = document.createElement("div");
+    act.className = "zone-actions";
+    const grpSel = document.createElement("select");
+    grpSel.className = "zone-grp-sel";
+    grpSel.title = t("groupLabel");
+    grpSel.innerHTML = groups.map(g => `<option value="${esc(g.id)}" ${g.id === d.groupId ? "selected" : ""}>${esc(grpName(g))}</option>`).join("");
+    grpSel.onchange = () => send({ action: "setDeviceGroup", id: d.id, groupId: grpSel.value });
+
+    const cpSel = document.createElement("select");
+    cpSel.title = t("copyTo");
+    cpSel.innerHTML = `<option value="">${t("copyTo")}</option>` +
+      groups.map(g => `<option value="g:${esc(g.id)}">▸ ${esc(grpName(g))}</option>`).join("") +
+      devs.filter(x => x.id !== d.id).map(x => `<option value="d:${esc(x.id)}">${esc(x.name)}</option>`).join("");
+    cpSel.onchange = () => {
+      const v = cpSel.value; if (!v) return;
+      send(v.startsWith("g:") ? { action: "copyColors", fromId: d.id, toGroupId: v.slice(2) } : { action: "copyColors", fromId: d.id, toId: v.slice(2) });
+      cpSel.value = "";
+    };
+
+    const clip = document.createElement("button");
+    clip.className = "btn btn-sm btn-secondary";
+    clip.textContent = "⧉";
+    clip.title = t("copyHex");
+    clip.onclick = () => { navigator.clipboard?.writeText(eff.join(" ")).then(() => showToast(`${t("copied")}: ${eff.join(" ")}`)).catch(() => showToast(eff.join(" "))); };
+
+    act.append(grpSel, cpSel, clip);
+    if (d.useOwnColors) {
+      const rst = document.createElement("button");
+      rst.className = "btn btn-sm btn-secondary";
+      rst.textContent = "↺";
+      rst.title = t("resetOwn");
+      rst.onclick = () => send({ action: "setDeviceColors", id: d.id, useOwn: false });
+      act.appendChild(rst);
+    }
+    row.append(nm, cols, act);
+    zl.appendChild(row);
+  }
+
+  // Palettes
+  const pg = document.getElementById("palette-grid");
+  pg.innerHTML = "";
+  for (const p of app.palettes || []) {
+    const card = document.createElement("div");
+    card.className = "palette";
+    const strips = (p.entries || []).map(e => {
+      let label = "";
+      if (e.target.startsWith("group:")) { const g = groups.find(x => x.id === e.target.slice(6)); label = g ? grpName(g) : "?"; }
+      else { const dv = devs.find(x => x.id === e.target.slice(7)); label = dv ? dv.name : "?"; }
+      return `<div class="palette-strip"><span class="lbl" title="${esc(label)}">${esc(label)}</span><span class="bar" style="background:linear-gradient(90deg,${e.primaryHex},${e.secondaryHex},${e.tertiaryHex})"></span></div>`;
+    }).join("");
+    card.innerHTML = `<div class="palette-name">${esc(palName(p))}</div><div class="palette-strips">${strips}</div>` +
+      `<div class="palette-actions"><button class="btn btn-sm btn-primary" data-a="apply">${t("applyBtn")}</button>` +
+      `<button class="btn btn-sm btn-secondary" data-a="upd" title="${esc(t("updatePalHint"))}">${t("updateBtn")}</button>` +
+      `<button class="btn btn-sm btn-secondary" data-a="dup">${t("duplicateBtn")}</button>` +
+      `<button class="btn btn-sm btn-danger" data-a="del">×</button></div>`;
+    card.querySelector('[data-a="apply"]').onclick = () => send({ action: "applyPalette", id: p.id });
+    card.querySelector('[data-a="upd"]').onclick = () => send({ action: "updatePalette", id: p.id });
+    card.querySelector('[data-a="dup"]').onclick = async () => { const n = await openModal(t("modalPaletteTitle")); send({ action: "duplicatePalette", id: p.id, name: (n || "").trim() }); };
+    card.querySelector('[data-a="del"]').onclick = () => send({ action: "deletePalette", id: p.id });
+    pg.appendChild(card);
+  }
 }
 
 // ---------- Interactive Color Wheel + RGB/HSV Studio ----------
@@ -679,6 +847,8 @@ document.getElementById("rng-kelvin").oninput = e => { document.getElementById("
 
 document.getElementById("btn-save-color").onclick = async () => { const n = await openModal(t("modalColorTitle")); if (n !== null) send({ action: "saveColor", hex: serverData.appState.globalState.primaryHex, name: n }); };
 document.getElementById("btn-save-preset").onclick = async () => { const n = await openModal(t("modalPresetTitle")); if (n && n.trim()) send({ action: "savePreset", name: n.trim() }); };
+document.getElementById("btn-save-palette").onclick = async () => { const n = await openModal(t("modalPaletteTitle")); if (n && n.trim()) send({ action: "savePalette", name: n.trim() }); };
+document.getElementById("btn-clear-own").onclick = () => send({ action: "clearOwnColors" });
 document.getElementById("btn-import-msi").onclick = () => send({ action: "importMsiColors" });
 document.getElementById("btn-ble-scan").onclick = () => send({ action: "bleScan" });
 document.getElementById("btn-scan-govee").onclick = () => send({ action: "discoverGovee" });
@@ -739,12 +909,17 @@ if (previewMode) {
       syncAll: true,
       activePresetId: "pre-amber-flow",
       globalState: { power: true, effect: "tri_palette", primaryHex: "#ECA946", secondaryHex: "#5EC7D4", tertiaryHex: "#EE8568", brightness: 92, speed: 46, waveSpread: 55, kelvin: 4200 },
+      groups: [{ id: "g-outer", name: "" }, { id: "g-inner", name: "" }],
+      palettes: [
+        { id: "pal-amber", name: "Kehribar Uyum", source: "preset", entries: [{ target: "group:g-outer", primaryHex: "#ECA946", secondaryHex: "#EE8568", tertiaryHex: "#D8C1A2" }, { target: "group:g-inner", primaryHex: "#EE8568", secondaryHex: "#EB92A6", tertiaryHex: "#ECA946" }] },
+        { id: "pal-ocean", name: "Okyanus", source: "preset", entries: [{ target: "group:g-outer", primaryHex: "#5EC7D4", secondaryHex: "#7EB2F0", tertiaryHex: "#7EC99F" }, { target: "group:g-inner", primaryHex: "#7EB2F0", secondaryHex: "#5EC7D4", tertiaryHex: "#B9A6F0" }] }
+      ],
       devices: [
-        { id: "d1", name: "Motherboard ARGB", protocol: "openrgb", address: "0", ledCount: 24, enabled: true, connected: true, zoneOrder: 0, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, liveHex: "#ECA946" },
-        { id: "d2", name: "Desk Strip Left", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, liveHex: "#E8934E" },
-        { id: "d3", name: "Desk Strip Right", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, liveHex: "#C97C72" },
-        { id: "d4", name: "Monitor Backlight", protocol: "wled", address: "192.168.1.50", ledCount: 90, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: -15, calR: 1, calG: 1, calB: 1, liveHex: "#78B2B8" },
-        { id: "d5", name: "Mechanical Keyboard", protocol: "openrgb", address: "1", ledCount: 84, enabled: true, connected: true, zoneOrder: 4, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, liveHex: "#5EC7D4" }
+        { id: "d1", name: "MSI · CPU Fan", groupId: "g-inner", useOwnColors: true, ownPrimaryHex: "#EE8568", ownSecondaryHex: "#EB92A6", ownTertiaryHex: "#ECA946", protocol: "msi", address: "MSI_MB|JRAINBOW1", ledCount: 24, enabled: true, connected: true, zoneOrder: 0, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, liveHex: "#ECA946" },
+        { id: "d2", name: "Desk Strip Left", groupId: "g-outer", useOwnColors: true, ownPrimaryHex: "#ECA946", ownSecondaryHex: "#EE8568", ownTertiaryHex: "#D8C1A2", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, liveHex: "#E8934E" },
+        { id: "d3", name: "Desk Strip Right", groupId: "g-outer", useOwnColors: true, ownPrimaryHex: "#ECA946", ownSecondaryHex: "#EE8568", ownTertiaryHex: "#D8C1A2", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, liveHex: "#C97C72" },
+        { id: "d4", name: "Monitor Backlight", groupId: "g-outer", protocol: "wled", address: "192.168.1.50", ledCount: 90, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: -15, calR: 1, calG: 1, calB: 1, liveHex: "#78B2B8" },
+        { id: "d5", name: "MSI · Case Fans", groupId: "g-inner", useOwnColors: true, ownPrimaryHex: "#EE8568", ownSecondaryHex: "#EB92A6", ownTertiaryHex: "#ECA946", protocol: "msi", address: "MSI_MB|JRAINBOW2", ledCount: 84, enabled: true, connected: true, zoneOrder: 4, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, liveHex: "#5EC7D4" }
       ],
       savedColors: [
         { id: "c1", name: "Kehribar", hex: "#ECA946" }, { id: "c2", name: "Terakota", hex: "#EE8568" },

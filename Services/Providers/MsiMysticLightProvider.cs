@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -65,7 +65,6 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     {
         public Action Action = () => { };
         public ManualResetEventSlim Done = new(false);
-        public TaskCompletionSource<bool>? Tcs;
     }
 
     private readonly BlockingCollection<WorkItem> _queue = new();
@@ -195,14 +194,17 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         _zones.Clear();
         _ledNameMap.Clear();
         if (!_sdkInitialized) return;
-        if (MLAPI_GetDeviceInfo(out var types, out var counts) != MLAPI_OK || types == null) return;
+        if (MLAPI_GetDeviceInfo(out var types, out var counts) != MLAPI_OK || types == null) { DiagLog.Write("MSI GetDeviceInfo failed"); return; }
+        DiagLog.Write($"MSI device types=[{string.Join(",", types)}] counts=[{string.Join(",", counts ?? Array.Empty<string>())}]");
 
         for (int i = 0; i < types.Length; i++)
         {
             string t = types[i];
             try
             {
-                if (MLAPI_GetLedName(t, out var names) == MLAPI_OK && names != null)
+                int nrc = MLAPI_GetLedName(t, out var names);
+                DiagLog.Write($"MSI GetLedName({t}) rc={nrc} names=[{string.Join(",", names ?? Array.Empty<string>())}]");
+                if (nrc == MLAPI_OK && names != null)
                     _ledNameMap[t] = names;
             }
             catch { }
@@ -220,6 +222,7 @@ public sealed class MsiMysticLightProvider : ILightingProvider
                         {
                             if (!string.IsNullOrWhiteSpace(lName)) name = lName;
                             if (sty != null) styles = sty;
+                            DiagLog.Write($"MSI LedInfo({t},{idx}) name='{lName}' styles=[{string.Join(",", styles)}]");
                         }
                     }
                     catch { }
@@ -254,6 +257,26 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         return items;
     }
 
+    /// <summary>
+    /// Individually addressable MSI zones (e.g. CPU fan / case fan / ARGB headers). Key format:
+    /// "Type|LedName" (named LED) or "Type|#Index" (indexed device when no LED names are exposed).
+    /// </summary>
+    public List<(string Key, string Display)> GetZoneKeys()
+    {
+        var list = new List<(string, string)>();
+        if (!_sdkInitialized) return list;
+        foreach (var kv in _ledNameMap)
+            foreach (var led in kv.Value)
+                if (!string.IsNullOrWhiteSpace(led)) list.Add(($"{kv.Key}|{led}", led));
+        if (list.Count == 0)
+            foreach (var z in _zones)
+                list.Add(($"{z.Type}|#{z.Index}", z.Name));
+        return list;
+    }
+
+    private readonly ConcurrentDictionary<string, (int R, int G, int B, TaskCompletionSource<bool> Tcs)> _pending = new();
+    private int _flushQueued;
+
     public Task<bool> SendColorAsync(UniversalLightDevice device, int r, int g, int b, bool force = false)
     {
         if (!_sdkInitialized || _paused || _disposed) return Task.FromResult(false);
@@ -261,75 +284,104 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         r = Math.Clamp(r, 0, 255); g = Math.Clamp(g, 0, 255); b = Math.Clamp(b, 0, 255);
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // Drain stale queued items safely, always completing their TCS so callers NEVER deadlock
-        while (_queue.Count > 1 && _queue.TryTake(out var stale))
+        // Latest-wins per zone: a newer frame replaces (and completes) the older pending frame of the SAME zone only,
+        // so several zones (CPU fan, case fans, board) never starve each other and callers can never deadlock.
+        _pending.AddOrUpdate(device.Address,
+            _ => (r, g, b, tcs),
+            (_, old) => { old.Tcs.TrySetResult(false); return (r, g, b, tcs); });
+
+        if (Interlocked.Exchange(ref _flushQueued, 1) == 0)
         {
-            stale.Tcs?.TrySetResult(false);
-            stale.Done.Set();
+            try { _queue.Add(new WorkItem { Action = FlushPending }); }
+            catch { Interlocked.Exchange(ref _flushQueued, 0); tcs.TrySetResult(false); }
         }
-
-        try
-        {
-            _queue.Add(new WorkItem
-            {
-                Tcs = tcs,
-                Action = () =>
-                {
-                    if (!_sdkInitialized) { tcs.TrySetResult(false); return; }
-                    if (!_directStyleApplied)
-                    {
-                        foreach (var z in _zones)
-                        {
-                            // Prioritize live-streaming Direct All Sync / Direct before Steady
-                            var preferred = z.Styles.FirstOrDefault(s =>
-                                s.Equals("Direct All Sync", StringComparison.OrdinalIgnoreCase) ||
-                                s.Equals("Direct", StringComparison.OrdinalIgnoreCase))
-                                ?? z.Styles.FirstOrDefault(s =>
-                                    s.Equals("Steady", StringComparison.OrdinalIgnoreCase) ||
-                                    s.Equals("Static", StringComparison.OrdinalIgnoreCase));
-                            if (preferred != null)
-                            {
-                                try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
-                            }
-                        }
-                        _directStyleApplied = true;
-                    }
-
-                    bool sentSync = false;
-                    foreach (var kv in _ledNameMap)
-                    {
-                        if (kv.Value.Length == 0) continue;
-                        var names = kv.Value;
-                        var rs = Enumerable.Repeat(r, names.Length).ToArray();
-                        var gs = Enumerable.Repeat(g, names.Length).ToArray();
-                        var bs = Enumerable.Repeat(b, names.Length).ToArray();
-                        try
-                        {
-                            if (MLAPI_SetLedColorsSync(kv.Key, ref names, rs, gs, bs) == MLAPI_OK)
-                                sentSync = true;
-                        }
-                        catch { }
-                    }
-
-                    if (!sentSync)
-                    {
-                        foreach (var z in _zones)
-                        {
-                            try { MLAPI_SetLedColor(z.Type, z.Index, r, g, b); } catch { }
-                        }
-                    }
-
-                    device.Connected = true;
-                    tcs.TrySetResult(true);
-                }
-            });
-        }
-        catch
-        {
-            tcs.TrySetResult(false);
-        }
-
         return tcs.Task;
+    }
+
+    private void FlushPending()
+    {
+        Interlocked.Exchange(ref _flushQueued, 0);
+        if (!_sdkInitialized) { CompleteAllPending(false); return; }
+
+        if (!_directStyleApplied)
+        {
+            foreach (var z in _zones)
+            {
+                // Prioritize live-streaming Direct All Sync / Direct before Steady
+                var preferred = z.Styles.FirstOrDefault(s =>
+                    s.Equals("Direct All Sync", StringComparison.OrdinalIgnoreCase) ||
+                    s.Equals("Direct", StringComparison.OrdinalIgnoreCase))
+                    ?? z.Styles.FirstOrDefault(s =>
+                        s.Equals("Steady", StringComparison.OrdinalIgnoreCase) ||
+                        s.Equals("Static", StringComparison.OrdinalIgnoreCase));
+                if (preferred != null)
+                {
+                    try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
+                }
+            }
+            _directStyleApplied = true;
+        }
+
+        foreach (var key in _pending.Keys.ToArray())
+        {
+            if (!_pending.TryRemove(key, out var p)) continue;
+            bool ok = false;
+            try { ok = ApplyColor(key, p.R, p.G, p.B); } catch { }
+            p.Tcs.TrySetResult(ok);
+        }
+    }
+
+    private void CompleteAllPending(bool result)
+    {
+        foreach (var key in _pending.Keys.ToArray())
+            if (_pending.TryRemove(key, out var p)) p.Tcs.TrySetResult(result);
+    }
+
+    private bool ApplyColor(string key, int r, int g, int b)
+    {
+        int sep = key.IndexOf('|');
+        if (sep > 0)
+        {
+            string type = key[..sep];
+            string led = key[(sep + 1)..];
+            if (led.StartsWith('#') && int.TryParse(led.AsSpan(1), out int idx))
+                return MLAPI_SetLedColor(type, idx, r, g, b) == MLAPI_OK;
+
+            var names = new[] { led };
+            if (MLAPI_SetLedColorsSync(type, ref names, new[] { r }, new[] { g }, new[] { b }) == MLAPI_OK)
+                return true;
+            // Fallback: positional index of the LED name inside its device type
+            if (_ledNameMap.TryGetValue(type, out var all))
+            {
+                int pos = Array.IndexOf(all, led);
+                if (pos >= 0) return MLAPI_SetLedColor(type, pos, r, g, b) == MLAPI_OK;
+            }
+            return false;
+        }
+
+        // "sdk": legacy aggregate = every LED on the board
+        bool sentSync = false;
+        foreach (var kv in _ledNameMap)
+        {
+            if (kv.Value.Length == 0) continue;
+            var names = kv.Value;
+            var rs = Enumerable.Repeat(r, names.Length).ToArray();
+            var gs = Enumerable.Repeat(g, names.Length).ToArray();
+            var bs = Enumerable.Repeat(b, names.Length).ToArray();
+            try
+            {
+                if (MLAPI_SetLedColorsSync(kv.Key, ref names, rs, gs, bs) == MLAPI_OK) sentSync = true;
+            }
+            catch { }
+        }
+        if (!sentSync)
+        {
+            foreach (var z in _zones)
+            {
+                try { MLAPI_SetLedColor(z.Type, z.Index, r, g, b); } catch { }
+            }
+        }
+        return true;
     }
 
     public Task<bool> SendPowerAsync(UniversalLightDevice device, bool on) =>
@@ -341,6 +393,7 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         _disposed = true;
         try
         {
+            CompleteAllPending(false);
             if (_sdkInitialized)
             {
                 RunOnSta(() => { try { MLAPI_Release(); } catch { } _sdkInitialized = false; }, 1500);

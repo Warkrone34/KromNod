@@ -62,7 +62,8 @@ KromNod is a lightweight Windows desktop application (`.NET 10`, WPF + WebView2)
     - Optional motherboard fan RPM and CPU package temperature via read-only **HWiNFO64 Shared Memory** (`Global\HWiNFO_SENS_SM2`) if the user runs HWiNFO64 separately with Shared Memory Support enabled.
 
 - **Interface & Desktop Integration**
-  - Dark obsidian and warm light themes, 6 accent palettes (Amber, Terracotta, Dusty Rose, Sage, Cashmere, Graphite), toggleable low-FPS ambient aura canvas, Turkish & English UI, system tray icon with quick preset menu, and optional user-level Windows startup (`HKCU\...\Run`).
+  - Dark obsidian and warm light themes, 6 accent palettes (Amber, Terracotta, Dusty Rose, Sage, Cashmere, Graphite), toggleable low-FPS ambient aura canvas, Turkish & English UI, system tray icon with quick preset menu, and optional Windows startup (`HKCU\...\Run`, or a Task Scheduler logon task created once you start KromNod as administrator, so the MSI SDK also works after reboot without a UAC prompt).
+- Zones, groups and palettes: every detected PC light zone (for example MSI fan / ARGB headers such as CPU fan and case fans) and every external strip is a separate zone. Zones can be grouped (default groups: outer LEDs / inside PC), each zone can have its own colors while effect, speed and timing stay on the shared sync clock, colors can be copied between zones or to the clipboard, and zone colors can be saved as reusable palettes. This changes LED colors only; fan speed is never changed.
 
 ### Download & Installation (Windows 10/11 x64)
 
@@ -148,7 +149,8 @@ KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All
     - Anakart kasa/CPU fan RPM ve CPU paket sıcaklığı için kullanıcı **HWiNFO64** uygulamasını *Shared Memory Support* açık şekilde ayrı çalıştırırsa KromNod bu verileri yalnızca okuma (`Read`) modunda gösterir.
 
 - **Arayüz ve Masaüstü Deneyimi**
-  - Koyu obsidyen ve açık tema, 6 vurgu paleti (Kehribar, Terakota, Gül Kurusu, Adaçayı, Kaşmir, Grafit), açılıp kapatılabilen düşük kare hızlı ortam aurası, Türkçe ve İngilizce dil desteği, sistem tepsisinden hızlı profil seçimi ve isteğe bağlı Windows başlangıcında başlatma (`HKCU\...\Run`).
+  - Koyu obsidyen ve açık tema, 6 vurgu paleti (Kehribar, Terakota, Gül Kurusu, Adaçayı, Kaşmir, Grafit), açılıp kapatılabilen düşük kare hızlı ortam aurası, Türkçe ve İngilizce dil desteği, sistem tepsisinden hızlı profil seçimi ve isteğe bağlı Windows başlangıcında başlatma (`HKCU\...\Run`; KromNod yönetici olarak bir kez başlatıldığında oluşturulan Görev Zamanlayıcı girişi sayesinde MSI SDK yeniden başlatmadan sonra UAC sormadan da çalışır).
+- Bölgeler, gruplar ve paletler: algılanan her PC ışık bölgesi (ör. MSI fan / ARGB başlıkları: CPU fanı, kasa fanları) ve her harici şerit ayrı bir bölgedir. Bölgeler gruplanabilir (varsayılan: dış LED'ler / PC içi), efekt, hız ve zamanlama ortak senkron saatinde kalırken her bölgeye ayrı renk atanabilir, renkler bölgeler arasında veya panoya kopyalanabilir ve bölge renkleri yeniden kullanılabilir palet olarak kaydedilebilir. Yalnızca LED rengini değiştirir; fan hızına dokunulmaz.
 
 ### İndirme ve Kurulum (Windows 10/11 64-bit)
 

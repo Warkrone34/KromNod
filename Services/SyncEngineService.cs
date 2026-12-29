@@ -32,6 +32,7 @@ public sealed class SyncEngineService : IDisposable
         public long LastSendTickMs;
         public double EmaLatencyMs;
         public bool WorkerStarted;
+        public bool WasConnected;
     }
 
     private readonly SettingsStoreService _settings;
@@ -254,6 +255,7 @@ public sealed class SyncEngineService : IDisposable
                     b = mb.PendingB;
                     force = mb.PendingForce;
                     delayMs = mb.PendingDelayMs;
+                    mb.PendingForce = false;
                     mb.HasPending = false;
                 }
 
@@ -282,7 +284,8 @@ public sealed class SyncEngineService : IDisposable
                         if (mb.HasPending)
                         {
                             r = mb.PendingR; g = mb.PendingG; b = mb.PendingB;
-                            force = mb.PendingForce;
+                            force = force || mb.PendingForce;
+                            mb.PendingForce = false;
                             mb.HasPending = false;
                         }
                     }
@@ -351,6 +354,7 @@ public sealed class SyncEngineService : IDisposable
             var dev = devices[i];
             var prov = FindProvider(dev.Protocol);
             var st = _settings.State.SyncAll ? _settings.State.GlobalState : dev.State;
+            if (dev.UseOwnColors) st = WithOwnColors(st, dev);
 
             double measuredMs = _mailboxes.TryGetValue(dev.Id, out var existingMb)
                 ? existingMb.EmaLatencyMs
@@ -397,12 +401,20 @@ public sealed class SyncEngineService : IDisposable
             bool shouldSignal = false;
             lock (mb.Lock)
             {
-                if (force || mb.PendingR != r || mb.PendingG != g || mb.PendingB != b || mb.LastSentR != r || mb.LastSentG != g || mb.LastSentB != b)
+                // A device that just (re)connected or was overridden by another app (MSI Center pause/resume)
+                // must be re-sent even if its last sent color equals the target. Periodic refresh also heals
+                // strips that power up late / lose state, so nothing stays on a stale color after boot.
+                bool reconnected = connected && !mb.WasConnected;
+                mb.WasConnected = connected;
+                bool refreshDue = connected && (_clock.ElapsedMilliseconds - mb.LastSendTickMs) > RefreshIntervalMs(dev.Protocol);
+                bool mustSend = force || reconnected || refreshDue;
+
+                if (mustSend || mb.PendingR != r || mb.PendingG != g || mb.PendingB != b || mb.LastSentR != r || mb.LastSentG != g || mb.LastSentB != b)
                 {
                     mb.PendingR = r;
                     mb.PendingG = g;
                     mb.PendingB = b;
-                    mb.PendingForce = mb.PendingForce || force;
+                    mb.PendingForce = mb.PendingForce || mustSend;
                     mb.PendingDelayMs = instantAlignDelay;
                     mb.HasPending = true;
                     shouldSignal = true;
@@ -420,6 +432,17 @@ public sealed class SyncEngineService : IDisposable
 
     private ILightingProvider? FindProvider(string protocol) =>
         _providers.FirstOrDefault(p => p.HandlesProtocol(protocol));
+
+    private static long RefreshIntervalMs(string protocol) => protocol == "msi" ? 3000 : 5000;
+
+    private static LightingParams WithOwnColors(LightingParams st, UniversalLightDevice dev) => new()
+    {
+        Power = st.Power, Effect = st.Effect, Brightness = st.Brightness, Speed = st.Speed,
+        WaveSpread = st.WaveSpread, Kelvin = st.Kelvin,
+        PrimaryHex = string.IsNullOrEmpty(dev.OwnPrimaryHex) ? st.PrimaryHex : dev.OwnPrimaryHex,
+        SecondaryHex = string.IsNullOrEmpty(dev.OwnSecondaryHex) ? st.SecondaryHex : dev.OwnSecondaryHex,
+        TertiaryHex = string.IsNullOrEmpty(dev.OwnTertiaryHex) ? st.TertiaryHex : dev.OwnTertiaryHex
+    };
 
     public (int R, int G, int B) EvaluateEffect(LightingParams st, double sec, double pos, double maxTempC)
     {

@@ -44,6 +44,7 @@ public partial class App : System.Windows.Application
         bool minimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
         _settings = new SettingsStoreService();
+        DiagLog.Write($"Start elevated={SettingsStoreService.IsProcessElevated()} minimized={minimized} devices={_settings.State.Devices.Count}");
         _settings.EnsureElevatedAutostartIfApplicable();
         _ble = new BleStripProvider();
         _openRgb = new OpenRgbProvider();
@@ -57,6 +58,7 @@ public partial class App : System.Windows.Application
         var providers = new ILightingProvider[] { _ble, _openRgb, _wled, _govee, _serial, _razer, _msi };
         _monitor = new HardwareMonitorService();
         _sync = new SyncEngineService(_settings, providers, _monitor);
+        _ble.DeviceConnected += _ => { _sync?.ForceSyncNow(); _window?.PushState(); };
 
         _window = new MainWindow(_settings, _ble, _openRgb, _wled, _govee, _serial, _razer, _msi, _monitor, _sync, pcInfo, minimized);
         if (!minimized) _window.Show();
@@ -106,6 +108,7 @@ public partial class App : System.Windows.Application
                         Address = idx.ToString(),
                         LedCount = leds,
                         ZoneOrder = _settings.State.Devices.Count,
+                        GroupId = SettingsStoreService.DefaultGroupFor("openrgb"),
                         Enabled = true
                     });
                 }
@@ -131,6 +134,7 @@ public partial class App : System.Windows.Application
                         Protocol = "razer",
                         Address = zone,
                         ZoneOrder = _settings.State.Devices.Count,
+                        GroupId = "g-outer",
                         Enabled = true
                     });
                 }
@@ -145,53 +149,76 @@ public partial class App : System.Windows.Application
             .ToArray();
 
         await Task.WhenAll(new Task[] { msiTask, openRgbTask, razerTask }.Concat(bleTasks));
+        DiagLog.Write($"Initial connect done: msi={_msi.Connected} ble={_settings.State.Devices.Count(d => _ble.HandlesProtocol(d.Protocol) && _ble.IsConnected(d))}/{bleTasks.Length}");
         _sync.ForceSyncNow();
         _window?.PushState();
     }
 
-    private void RegisterMsiDevice(DetectedPcLightingInfo pcInfo)
+    public void RegisterMsiDevice(DetectedPcLightingInfo pcInfo)
     {
-        if (_settings == null) return;
-        string boardTitle = !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel)
-            ? $"MSI {pcInfo.MotherboardModel}"
-            : "MSI Mystic Light";
-        var existing = _settings.State.Devices.FirstOrDefault(d => d.Protocol == "msi");
-        if (existing == null)
+        if (_settings == null || _msi == null) return;
+        string board = !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel) ? $"MSI {pcInfo.MotherboardModel}" : "MSI Mystic Light";
+        var devices = _settings.State.Devices;
+        var aggregate = devices.FirstOrDefault(d => d.Protocol == "msi" && d.Address == "sdk");
+        var zones = _msi.GetZoneKeys();
+        DiagLog.Write($"MSI connected: {zones.Count} zones [{string.Join(", ", zones.Select(z => z.Key))}]");
+
+        if (zones.Count == 0)
         {
-            _settings.State.Devices.Insert(0, new UniversalLightDevice
+            if (aggregate == null)
+                devices.Insert(0, new UniversalLightDevice { Id = "msi-board", Name = board, Protocol = "msi", Address = "sdk", ZoneOrder = 0, Enabled = true, GroupId = "g-inner" });
+            else if (aggregate.Name == "MSI Mystic Light") aggregate.Name = board;
+            _settings.Save();
+            return;
+        }
+
+        // Every fan / ARGB header becomes its own controllable zone (still part of the same global sync clock).
+        int added = 0;
+        foreach (var (key, display) in zones)
+        {
+            if (devices.Any(d => d.Protocol == "msi" && d.Address == key)) continue;
+            var seed = aggregate?.State ?? _settings.State.GlobalState;
+            devices.Add(new UniversalLightDevice
             {
-                Id = "msi-board",
-                Name = boardTitle,
+                Name = $"MSI · {display}",
                 Protocol = "msi",
-                Address = "sdk",
-                ZoneOrder = 0,
-                Enabled = true
+                Address = key,
+                ZoneOrder = devices.Count,
+                Enabled = true,
+                GroupId = "g-inner",
+                State = new LightingParams
+                {
+                    Power = seed.Power, Effect = seed.Effect, PrimaryHex = seed.PrimaryHex, SecondaryHex = seed.SecondaryHex,
+                    TertiaryHex = seed.TertiaryHex, Brightness = seed.Brightness, Speed = seed.Speed, WaveSpread = seed.WaveSpread, Kelvin = seed.Kelvin
+                }
             });
+            added++;
         }
-        else if (existing.Name == "MSI Mystic Light" && !string.IsNullOrWhiteSpace(pcInfo.MotherboardModel))
-        {
-            existing.Name = boardTitle;
-        }
-        _settings.Save();
+        if (aggregate != null && devices.Any(d => d.Protocol == "msi" && d.Address != "sdk"))
+            devices.Remove(aggregate);
+        if (added > 0 || aggregate != null) _settings.Save();
     }
 
     private async Task StartMsiColdBootRetryAsync(DetectedPcLightingInfo pcInfo)
     {
         if (_msi == null || _sync == null) return;
         var token = _cts?.Token ?? CancellationToken.None;
-        for (int i = 0; i < 12; i++)
+        // MSI Center / LEDKeeper2 can take several minutes to come up after a cold boot: keep trying quietly (every 6 s, up to 15 min).
+        for (int i = 0; i < 150; i++)
         {
             if (token.IsCancellationRequested || _msi.Connected) return;
-            try { await Task.Delay(5000, token); } catch { return; }
+            try { await Task.Delay(6000, token); } catch { return; }
             if (token.IsCancellationRequested || _msi.Connected) return;
             if (await _msi.InitializeAsync())
             {
+                DiagLog.Write($"MSI cold-boot retry succeeded on attempt {i + 1}");
                 RegisterMsiDevice(pcInfo);
                 _sync.ForceSyncNow();
                 _window?.PushState();
                 return;
             }
         }
+        DiagLog.Write("MSI cold-boot retry gave up after 15 min");
     }
 
     private void ListenLoop(CancellationToken ct)
