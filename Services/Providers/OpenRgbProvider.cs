@@ -16,12 +16,13 @@ public sealed class OpenRgbProvider : ILightingProvider
     private const uint CmdRequestControllerData = 1;
     private const uint CmdRequestProtocolVersion = 40;
     private const uint CmdUpdateLeds = 1050;
+    private const uint CmdUpdateZoneLeds = 1051;
     private const uint CmdSetCustomMode = 1100;
 
     private TcpClient? _client;
     private NetworkStream? _stream;
     private readonly SemaphoreSlim _ioLock = new(1, 1);
-    private readonly Dictionary<int, int> _controllerLedCounts = new();
+    private readonly Dictionary<string, int> _zoneLedCounts = new();
     private bool _connected;
     private uint _protocolVersion = 3;
 
@@ -34,9 +35,9 @@ public sealed class OpenRgbProvider : ILightingProvider
 
     public bool IsConnected(UniversalLightDevice device) => _connected;
 
-    public async Task<List<(int Index, string Name, int LedCount)>> ConnectAndEnumerateAsync(string host, int port)
+    public async Task<List<(string Address, string Name, int LedCount)>> ConnectAndEnumerateAsync(string host, int port)
     {
-        var result = new List<(int, string, int)>();
+        var result = new List<(string, string, int)>();
         Disconnect();
 
         try
@@ -66,7 +67,7 @@ public sealed class OpenRgbProvider : ILightingProvider
             }
 
             uint count = BitConverter.ToUInt32(cntReply.Value.Payload, 0);
-            _controllerLedCounts.Clear();
+            _zoneLedCounts.Clear();
 
             for (int i = 0; i < count && i < 32; i++)
             {
@@ -74,16 +75,29 @@ public sealed class OpenRgbProvider : ILightingProvider
                 var dataReply = await ReadPacketAsync();
                 if (!dataReply.HasValue || dataReply.Value.Payload.Length < 12) continue;
 
-                string name = ParseControllerName(dataReply.Value.Payload, out int ledCount);
-                _controllerLedCounts[i] = Math.Max(1, ledCount);
-                result.Add((i, name, Math.Max(1, ledCount)));
+                var parsed = ParseControllerZones(dataReply.Value.Payload, _protocolVersion, out string ctrlName, out int totalLeds);
+                if (parsed.Count >= 2)
+                {
+                    foreach (var (zoneIdx, zoneName, zLeds) in parsed)
+                    {
+                        string addr = $"{i}:{zoneIdx}";
+                        _zoneLedCounts[addr] = Math.Max(1, zLeds);
+                        result.Add((addr, $"{ctrlName} · {zoneName}", Math.Max(1, zLeds)));
+                    }
+                }
+                else
+                {
+                    string addr = i.ToString();
+                    _zoneLedCounts[addr] = Math.Max(1, totalLeds);
+                    result.Add((addr, ctrlName, Math.Max(1, totalLeds)));
+                }
 
                 // Switch controller to direct/custom mode safely
                 await SendPacketAsync((uint)i, CmdSetCustomMode, Array.Empty<byte>());
             }
 
             _connected = true;
-            StatusMessage = $"{result.Count} OpenRGB devices connected";
+            StatusMessage = $"{result.Count} OpenRGB zones connected";
             Changed?.Invoke();
             return result;
         }
@@ -96,25 +110,94 @@ public sealed class OpenRgbProvider : ILightingProvider
         }
     }
 
-    private static string ParseControllerName(byte[] buf, out int ledCount)
+    private static bool TrySkipString(byte[] buf, ref int pos)
     {
-        ledCount = 1;
+        if (pos + 2 > buf.Length) return false;
+        ushort len = BitConverter.ToUInt16(buf, pos);
+        pos += 2;
+        if (pos + len > buf.Length) return false;
+        pos += len;
+        return true;
+    }
+
+    private static bool TryReadString(byte[] buf, ref int pos, out string value)
+    {
+        value = "";
+        if (pos + 2 > buf.Length) return false;
+        ushort len = BitConverter.ToUInt16(buf, pos);
+        pos += 2;
+        if (pos + len > buf.Length) return false;
+        value = len > 0 ? Encoding.UTF8.GetString(buf, pos, len).TrimEnd('\0') : "";
+        pos += len;
+        return true;
+    }
+
+    private static List<(int ZoneIndex, string Name, int LedCount)> ParseControllerZones(
+        byte[] buf, uint protoVer, out string ctrlName, out int totalLeds)
+    {
+        ctrlName = "OpenRGB Device";
+        totalLeds = 12;
+        var zones = new List<(int, string, int)>();
         try
         {
             int pos = 4 + 4; // data_size + device_type
-            ushort nameLen = BitConverter.ToUInt16(buf, pos); pos += 2;
-            string name = nameLen > 0 && pos + nameLen <= buf.Length
-                ? Encoding.UTF8.GetString(buf, pos, nameLen).TrimEnd('\0')
-                : "OpenRGB Device";
+            if (!TryReadString(buf, ref pos, out string parsedName)) return zones;
+            if (!string.IsNullOrWhiteSpace(parsedName)) ctrlName = parsedName;
 
-            // Best-effort LED count estimate from packet tail scanning not required; use safe minimum
-            ledCount = 12;
-            return string.IsNullOrWhiteSpace(name) ? "OpenRGB Device" : name;
+            if (protoVer >= 1 && !TrySkipString(buf, ref pos)) return zones; // vendor
+            if (!TrySkipString(buf, ref pos)) return zones; // description
+            if (!TrySkipString(buf, ref pos)) return zones; // version
+            if (!TrySkipString(buf, ref pos)) return zones; // serial
+            if (!TrySkipString(buf, ref pos)) return zones; // location
+
+            if (pos + 2 + 4 > buf.Length) return zones;
+            ushort numModes = BitConverter.ToUInt16(buf, pos); pos += 2;
+            pos += 4; // active_mode
+
+            for (int m = 0; m < numModes && m < 128; m++)
+            {
+                if (!TrySkipString(buf, ref pos)) return zones; // mode name
+                if (pos + 4 > buf.Length) return zones;
+                pos += 4; // mode value
+                // mode_flags(4) + speed_min(4) + speed_max(4) + [brightness_min(4)+brightness_max(4) if v>=3] + colors_min(4) + colors_max(4) + speed(4) + [brightness(4) if v>=3] + direction(4) + color_mode(4)
+                int fixedFields = protoVer >= 3 ? 11 * 4 : 8 * 4;
+                if (pos + fixedFields + 2 > buf.Length) return zones;
+                pos += fixedFields;
+                ushort numModeColors = BitConverter.ToUInt16(buf, pos); pos += 2;
+                int colorBytes = numModeColors * 4;
+                if (pos + colorBytes > buf.Length) return zones;
+                pos += colorBytes;
+            }
+
+            if (pos + 2 > buf.Length) return zones;
+            ushort numZones = BitConverter.ToUInt16(buf, pos); pos += 2;
+            int sum = 0;
+            for (int z = 0; z < numZones && z < 64; z++)
+            {
+                if (!TryReadString(buf, ref pos, out string zName)) break;
+                if (pos + 4 + 4 + 4 + 4 + 2 > buf.Length) break;
+                pos += 4; // zone_type
+                pos += 4; // leds_min
+                pos += 4; // leds_max
+                uint zLeds = BitConverter.ToUInt32(buf, pos); pos += 4;
+                ushort matrixLen = BitConverter.ToUInt16(buf, pos); pos += 2;
+                if (pos + matrixLen > buf.Length) break;
+                pos += matrixLen;
+
+                int clamped = (int)Math.Min(zLeds, 256u);
+                if (clamped > 0)
+                {
+                    sum += clamped;
+                    zones.Add((z, string.IsNullOrWhiteSpace(zName) ? $"Zone {z + 1}" : zName, clamped));
+                }
+            }
+            if (sum > 0) totalLeds = Math.Clamp(sum, 1, 256);
         }
         catch
         {
-            return "OpenRGB Device";
+            return new List<(int, string, int)>();
         }
+        return zones;
     }
 
     public void Disconnect()
@@ -129,25 +212,65 @@ public sealed class OpenRgbProvider : ILightingProvider
     public async Task<bool> SendColorAsync(UniversalLightDevice device, int r, int g, int b, bool force = false)
     {
         if (!_connected || _stream == null) return false;
-        if (!int.TryParse(device.Address, out int devIdx)) return false;
 
-        int leds = Math.Clamp(device.LedCount > 0 ? device.LedCount : _controllerLedCounts.GetValueOrDefault(devIdx, 12), 1, 256);
-        var payload = new byte[4 + 2 + leds * 4];
-        BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
-        BitConverter.GetBytes((ushort)leds).CopyTo(payload, 4);
-        for (int i = 0; i < leds; i++)
+        int devIdx;
+        int? zoneIdx = null;
+        int sep = device.Address.IndexOf(':');
+        if (sep > 0)
         {
-            int off = 6 + i * 4;
-            payload[off] = (byte)Math.Clamp(r, 0, 255);
-            payload[off + 1] = (byte)Math.Clamp(g, 0, 255);
-            payload[off + 2] = (byte)Math.Clamp(b, 0, 255);
-            payload[off + 3] = 0;
+            if (!int.TryParse(device.Address.AsSpan(0, sep), out devIdx) ||
+                !int.TryParse(device.Address.AsSpan(sep + 1), out int parsedZone))
+                return false;
+            zoneIdx = parsedZone;
+        }
+        else if (!int.TryParse(device.Address, out devIdx))
+        {
+            return false;
+        }
+
+        int leds = Math.Clamp(device.LedCount > 0 ? device.LedCount : _zoneLedCounts.GetValueOrDefault(device.Address, 12), 1, 256);
+        byte rr = (byte)Math.Clamp(r, 0, 255);
+        byte gg = (byte)Math.Clamp(g, 0, 255);
+        byte bb = (byte)Math.Clamp(b, 0, 255);
+
+        byte[] payload;
+        uint cmdId;
+        if (zoneIdx.HasValue)
+        {
+            cmdId = CmdUpdateZoneLeds;
+            payload = new byte[4 + 4 + 2 + leds * 4];
+            BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
+            BitConverter.GetBytes((uint)zoneIdx.Value).CopyTo(payload, 4);
+            BitConverter.GetBytes((ushort)leds).CopyTo(payload, 8);
+            for (int i = 0; i < leds; i++)
+            {
+                int off = 10 + i * 4;
+                payload[off] = rr;
+                payload[off + 1] = gg;
+                payload[off + 2] = bb;
+                payload[off + 3] = 0;
+            }
+        }
+        else
+        {
+            cmdId = CmdUpdateLeds;
+            payload = new byte[4 + 2 + leds * 4];
+            BitConverter.GetBytes((uint)payload.Length).CopyTo(payload, 0);
+            BitConverter.GetBytes((ushort)leds).CopyTo(payload, 4);
+            for (int i = 0; i < leds; i++)
+            {
+                int off = 6 + i * 4;
+                payload[off] = rr;
+                payload[off + 1] = gg;
+                payload[off + 2] = bb;
+                payload[off + 3] = 0;
+            }
         }
 
         if (!await _ioLock.WaitAsync(0)) return false;
         try
         {
-            await SendPacketAsync((uint)devIdx, CmdUpdateLeds, payload);
+            await SendPacketAsync((uint)devIdx, cmdId, payload);
             return true;
         }
         catch

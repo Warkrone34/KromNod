@@ -57,31 +57,53 @@ public sealed class SettingsStoreService
         s.SavedColors ??= new();
         s.Presets ??= new();
 
+        var calibratedColors = new (string Id, string Name, string Hex)[]
+        {
+            ("c-amber", "Kehribar", "#E07B10"),
+            ("c-terra", "Terakota", "#C85A3A"),
+            ("c-rose", "Gül Kurusu", "#B06270"),
+            ("c-sage", "Adaçayı", "#7D9B76"),
+            ("c-cash", "Kaşmir", "#CBB59B"),
+            ("c-cyan", "Turkuaz", "#1FA8B8"),
+            ("c-sky", "Gök Mavisi", "#4A90E2"),
+            ("c-warm", "Sıcak Beyaz", "#FFD9A8"),
+            ("c-bordo", "Bordo", "#8B1E3F"),
+            ("c-emerald", "Zümrüt", "#189A68")
+        };
+
         if (s.SavedColors.Count == 0)
         {
-            s.SavedColors.AddRange(new[]
+            foreach (var (id, name, hex) in calibratedColors)
+                s.SavedColors.Add(new SavedColorItem { Id = id, Name = name, Hex = hex, Source = "preset" });
+        }
+        else
+        {
+            // Migrate built-in preset swatches to true calibrated colors (never touch user-saved colors)
+            foreach (var (id, name, hex) in calibratedColors)
             {
-                new SavedColorItem { Id = "c-amber", Name = "Kehribar", Hex = "#ECA946", Source = "preset" },
-                new SavedColorItem { Id = "c-terra", Name = "Terakota", Hex = "#EE8568", Source = "preset" },
-                new SavedColorItem { Id = "c-rose", Name = "Gül Kurusu", Hex = "#EB92A6", Source = "preset" },
-                new SavedColorItem { Id = "c-sage", Name = "Adaçayı", Hex = "#7EC99F", Source = "preset" },
-                new SavedColorItem { Id = "c-cash", Name = "Kaşmir", Hex = "#D8C1A2", Source = "preset" },
-                new SavedColorItem { Id = "c-cyan", Name = "Turkuaz", Hex = "#5EC7D4", Source = "preset" },
-                new SavedColorItem { Id = "c-sky", Name = "Gök Mavisi", Hex = "#7EB2F0", Source = "preset" },
-                new SavedColorItem { Id = "c-warm", Name = "Sıcak Beyaz", Hex = "#FFE3BE", Source = "preset" }
-            });
+                var existing = s.SavedColors.FirstOrDefault(c => c.Id == id && c.Source == "preset");
+                if (existing != null)
+                {
+                    existing.Name = name;
+                    existing.Hex = hex;
+                }
+                else if (id is "c-bordo" or "c-emerald" && s.SavedColors.All(c => c.Id != id))
+                {
+                    s.SavedColors.Add(new SavedColorItem { Id = id, Name = name, Hex = hex, Source = "preset" });
+                }
+            }
         }
 
         if (s.Presets.Count == 0)
         {
             s.Presets.AddRange(new[]
             {
-                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#ECA946", SecondaryHex = "#EE8568", TertiaryHex = "#D8C1A2", Brightness = 90, Speed = 38, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-aurora", Name = "Kuzey Işıkları", Effect = "aurora", PrimaryHex = "#7EC99F", SecondaryHex = "#5EC7D4", TertiaryHex = "#7EB2F0", Brightness = 92, Speed = 42, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#FF5A1F", SecondaryHex = "#ECA946", TertiaryHex = "#8A1C00", Brightness = 95, Speed = 55, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-cinema", Name = "Gece Sinema", Effect = "cinema", PrimaryHex = "#ECA946", SecondaryHex = "#4D260A", TertiaryHex = "#D8C1A2", Brightness = 35, Speed = 25, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-thermal", Name = "Sıcaklık Takip", Effect = "thermal", PrimaryHex = "#7EC99F", SecondaryHex = "#ECA946", TertiaryHex = "#EE8568", Brightness = 95, Speed = 50, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#ECA946", SecondaryHex = "#5EC7D4", TertiaryHex = "#EB92A6", Brightness = 100, Speed = 70, WaveSpread = 0 }
+                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#E07B10", SecondaryHex = "#C85A3A", TertiaryHex = "#CBB59B", Brightness = 90, Speed = 38, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-aurora", Name = "Kuzey Işıkları", Effect = "aurora", PrimaryHex = "#7D9B76", SecondaryHex = "#1FA8B8", TertiaryHex = "#4A90E2", Brightness = 92, Speed = 42, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#D94E16", SecondaryHex = "#E07B10", TertiaryHex = "#7A1C08", Brightness = 95, Speed = 55, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-cinema", Name = "Gece Sinema", Effect = "cinema", PrimaryHex = "#E07B10", SecondaryHex = "#4D260A", TertiaryHex = "#CBB59B", Brightness = 35, Speed = 25, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-thermal", Name = "Sıcaklık Takip", Effect = "thermal", PrimaryHex = "#189A68", SecondaryHex = "#E07B10", TertiaryHex = "#C85A3A", Brightness = 95, Speed = 50, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#E07B10", SecondaryHex = "#1FA8B8", TertiaryHex = "#B06270", Brightness = 100, Speed = 70, WaveSpread = 0 }
             });
         }
 
@@ -96,26 +118,45 @@ public sealed class SettingsStoreService
             if (string.IsNullOrEmpty(d.GroupId) || s.Groups.All(g => g.Id != d.GroupId))
                 d.GroupId = DefaultGroupFor(d.Protocol);
 
+        static ColorPalette MakePal(string id, string name, string s0, string s1, string s2, string s3) => new()
+        {
+            Id = id, Name = name, Source = "preset",
+            Entries =
+            {
+                new PaletteEntry { Target = "slot:0", PrimaryHex = s0, SecondaryHex = s1, TertiaryHex = s2 },
+                new PaletteEntry { Target = "slot:1", PrimaryHex = s1, SecondaryHex = s2, TertiaryHex = s3 },
+                new PaletteEntry { Target = "slot:2", PrimaryHex = s2, SecondaryHex = s3, TertiaryHex = s0 },
+                new PaletteEntry { Target = "slot:3", PrimaryHex = s3, SecondaryHex = s0, TertiaryHex = s1 }
+            }
+        };
+
+        var curatedPalettes = new[]
+        {
+            MakePal("pal-amber", "Kehribar & Kömür", "#E07B10", "#C85A3A", "#FFD9A8", "#B56A1E"),
+            MakePal("pal-rose", "Gül Kurusu & Kaşmir", "#B06270", "#CBB59B", "#8B4A58", "#D4B8A8"),
+            MakePal("pal-terra", "Sonbahar Terakota", "#C85A3A", "#E07B10", "#8F3A26", "#CBB59B"),
+            MakePal("pal-sage", "Adaçayı & Krem", "#7D9B76", "#CBB59B", "#52704D", "#FFD9A8"),
+            MakePal("pal-sea", "Kuzey Denizi", "#1FA8B8", "#4A90E2", "#189A68", "#7FB4E8"),
+            MakePal("pal-bordo", "Gece Bordo", "#8B1E3F", "#B06270", "#E07B10", "#5C142B")
+        };
+
         if (s.Palettes.Count == 0)
         {
-            static ColorPalette P(string id, string name, string o1, string o2, string o3, string i1, string i2, string i3) => new()
+            s.Palettes.AddRange(curatedPalettes);
+        }
+        else
+        {
+            // Migrate old preset palettes (keeping any user-created palettes untouched)
+            foreach (var cp in curatedPalettes)
             {
-                Id = id, Name = name, Source = "preset",
-                Entries =
-                {
-                    new PaletteEntry { Target = "group:g-outer", PrimaryHex = o1, SecondaryHex = o2, TertiaryHex = o3 },
-                    new PaletteEntry { Target = "group:g-inner", PrimaryHex = i1, SecondaryHex = i2, TertiaryHex = i3 }
-                }
-            };
-            s.Palettes.AddRange(new[]
-            {
-                P("pal-amber", "Kehribar Uyum", "#ECA946", "#EE8568", "#D8C1A2", "#EE8568", "#EB92A6", "#ECA946"),
-                P("pal-ocean", "Okyanus", "#5EC7D4", "#7EB2F0", "#7EC99F", "#7EB2F0", "#5EC7D4", "#B9A6F0"),
-                P("pal-sunset", "Gün Batımı", "#EE8568", "#ECA946", "#EB92A6", "#EB92A6", "#EE8568", "#ECA946"),
-                P("pal-forest", "Orman", "#7EC99F", "#5EC7D4", "#D8C1A2", "#5EC7D4", "#7EC99F", "#ECA946"),
-                P("pal-rose", "Gül Kurusu", "#EB92A6", "#D8C1A2", "#EE8568", "#D8C1A2", "#EB92A6", "#EE8568"),
-                P("pal-ice", "Buz", "#BFE3FF", "#7EB2F0", "#5EC7D4", "#7EB2F0", "#BFE3FF", "#5EC7D4")
-            });
+                int idx = s.Palettes.FindIndex(p => p.Id == cp.Id && p.Source == "preset");
+                if (idx >= 0) s.Palettes[idx] = cp;
+            }
+            // Also migrate legacy pal-ocean/pal-sunset/pal-forest/pal-ice if still untouched presets
+            s.Palettes.RemoveAll(p => p.Source == "preset" && p.Id is "pal-ocean" or "pal-sunset" or "pal-forest" or "pal-ice");
+            foreach (var cp in curatedPalettes)
+                if (s.Palettes.All(p => p.Id != cp.Id))
+                    s.Palettes.Add(cp);
         }
 
         s.AutostartEnabled = IsAutostartRegistered();

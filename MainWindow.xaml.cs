@@ -467,13 +467,13 @@ public partial class MainWindow : Window
                             await Task.Delay(2500);
                             devs = await _openRgb.ConnectAndEnumerateAsync(host, port);
                         }
-                        foreach (var (idx, name, leds) in devs)
+                        foreach (var (addr, name, leds) in devs)
                         {
                             if (_msi.Connected && name.Contains("MSI", StringComparison.OrdinalIgnoreCase)) continue;
-                            if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == idx.ToString())) continue;
+                            if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == addr)) continue;
                             _settings.State.Devices.Add(new UniversalLightDevice
                             {
-                                Name = name, Protocol = "openrgb", Address = idx.ToString(), LedCount = leds, ZoneOrder = _settings.State.Devices.Count
+                                Name = name, Protocol = "openrgb", Address = addr, LedCount = leds, ZoneOrder = _settings.State.Devices.Count, GroupId = SettingsStoreService.DefaultGroupFor("openrgb")
                             });
                         }
                         _settings.Save();
@@ -615,33 +615,35 @@ public partial class MainWindow : Window
     private List<PaletteEntry> SnapshotPalette()
     {
         var entries = new List<PaletteEntry>();
-        foreach (var grp in _settings.State.Groups)
+        foreach (var d in _settings.State.Devices.OrderBy(x => x.ZoneOrder))
         {
-            var members = _settings.State.Devices.Where(d => d.GroupId == grp.Id).ToList();
-            if (members.Count == 0) continue;
-            var e0 = EffectiveColors(members[0]);
-            entries.Add(new PaletteEntry { Target = $"group:{grp.Id}", PrimaryHex = e0.P, SecondaryHex = e0.S, TertiaryHex = e0.T });
-            foreach (var d in members.Skip(1))
-            {
-                var e = EffectiveColors(d);
-                if (e != e0)
-                    entries.Add(new PaletteEntry { Target = $"device:{d.Id}", PrimaryHex = e.P, SecondaryHex = e.S, TertiaryHex = e.T });
-            }
+            var e = EffectiveColors(d);
+            entries.Add(new PaletteEntry { Target = $"device:{d.Id}", PrimaryHex = e.P, SecondaryHex = e.S, TertiaryHex = e.T });
         }
         return entries;
     }
 
     private void ApplyPaletteEntries(ColorPalette pal)
     {
+        var devices = _settings.State.Devices.OrderBy(x => x.ZoneOrder).ToList();
+        var slotEntries = pal.Entries.Where(x => x.Target.StartsWith("slot:")).ToList();
+        if (slotEntries.Count > 0)
+        {
+            for (int i = 0; i < devices.Count; i++)
+            {
+                var e = slotEntries[i % slotEntries.Count];
+                SetOwnColors(devices[i], e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
+            }
+        }
         foreach (var e in pal.Entries.Where(x => x.Target.StartsWith("group:")))
         {
             string gid = e.Target[6..];
-            foreach (var d in _settings.State.Devices.Where(d => d.GroupId == gid))
+            foreach (var d in devices.Where(d => d.GroupId == gid))
                 SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
         }
         foreach (var e in pal.Entries.Where(x => x.Target.StartsWith("device:")))
         {
-            var d = _settings.State.Devices.FirstOrDefault(x => x.Id == e.Target[7..]);
+            var d = devices.FirstOrDefault(x => x.Id == e.Target[7..]);
             if (d != null) SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
         }
         EnsureColorEffect();
@@ -735,7 +737,21 @@ public partial class MainWindow : Window
                 {
                     string name = Str("name").Trim();
                     if (name.Length == 0 || st.Palettes.Count >= 40) return false;
-                    st.Palettes.Insert(0, new ColorPalette { Name = name[..Math.Min(name.Length, 32)], Entries = SnapshotPalette() });
+                    var entries = new List<PaletteEntry>();
+                    if (r.TryGetProperty("entries", out var earr) && earr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var el in earr.EnumerateArray())
+                        {
+                            string target = el.TryGetProperty("target", out var tv) && tv.ValueKind == JsonValueKind.String ? tv.GetString() ?? "" : "";
+                            string pHex = HexOr(el, "primaryHex", "#E07B10");
+                            string sHex = HexOr(el, "secondaryHex", pHex);
+                            string tHex = HexOr(el, "tertiaryHex", pHex);
+                            if (target.Length > 0 && pHex.Length == 7)
+                                entries.Add(new PaletteEntry { Target = target, PrimaryHex = pHex, SecondaryHex = sHex, TertiaryHex = tHex });
+                        }
+                    }
+                    if (entries.Count == 0) entries = SnapshotPalette();
+                    st.Palettes.Insert(0, new ColorPalette { Name = name[..Math.Min(name.Length, 32)], Source = "user", Entries = entries });
                     return true;
                 }
 

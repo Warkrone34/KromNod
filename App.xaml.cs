@@ -96,16 +96,16 @@ public partial class App : System.Windows.Application
             if (found.Count > 0)
             {
                 _settings.State.Endpoints.OpenRgbEnabled = true;
-                foreach (var (idx, name, leds) in found)
+                foreach (var (addr, name, leds) in found)
                 {
                     // Avoid double-controlling MSI motherboard if official MSI SDK is already connected
                     if (_msi.Connected && name.Contains("MSI", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == idx.ToString())) continue;
+                    if (_settings.State.Devices.Any(d => d.Protocol == "openrgb" && d.Address == addr)) continue;
                     _settings.State.Devices.Add(new UniversalLightDevice
                     {
                         Name = name,
                         Protocol = "openrgb",
-                        Address = idx.ToString(),
+                        Address = addr,
                         LedCount = leds,
                         ZoneOrder = _settings.State.Devices.Count,
                         GroupId = SettingsStoreService.DefaultGroupFor("openrgb"),
