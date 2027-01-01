@@ -26,9 +26,9 @@ KromNod is a lightweight Windows desktop application (`.NET 10`, WPF + WebView2)
 
 ### Features & Honest Technical Scope
 
-- **Master Clock Software Engine (`~22 Hz`)**
+- **Master Clock Software Engine (`~30 Hz`)**
   - Evaluates active lighting effects against a single monotonic `Stopwatch` clock so software-side effect phases stay aligned across configured devices.
-  - **Wave Spread (`0%–100%`)**: `0%` sends the same computed color to every enabled device; higher values shift the effect phase sequentially by device order (`#1, #2, ...`).
+  - **Wave Spread (`0%–100%`)**: `0%` sends the same computed color to every enabled device; higher values shift the effect phase from group to group. Lights in the same group always stay in phase and get the same preset palette color.
   - **Per-Device Latency Offset (`-200 ms` to `+200 ms`)**: Lets you manually shift phase timing for slower wireless devices (such as Bluetooth LE strips) relative to wired devices.
   - **Per-Device RGB Channel Calibration (`20%–150%`)**: Adjusts R, G, and B multipliers per device to compensate for tint differences between mixed LED strips.
   - **Parallel Non-Blocking Dispatch**: Each device uses an independent in-flight send gate so a slow or disconnected wireless device does not stall other controllers.
@@ -51,7 +51,7 @@ KromNod is a lightweight Windows desktop application (`.NET 10`, WPF + WebView2)
   *Compatibility Note:* Protocol implementations follow documented vendor and community frame formats. Not every hardware revision or firmware variant has been physically tested; compatibility may vary by device model and firmware. Third-party servers/software (OpenRGB, Razer Synapse, MSI Center, HWiNFO64) are not bundled and must be installed separately if you choose to use them.
 
 - **24 Built-In Software Effects**
-  Static, Breathing, Rainbow Wave, Spectrum Cycle, Tri Palette, Dual Fade, Fireplace, Aurora, Sunset, Ocean, Comet, Twinkle, Heartbeat, Lava Flow, Pastel Flow, Cyber Pulse, Storm, Cinema Dim, Daylight (`2700 K–6500 K`), Strobe, Alert Beacon, **Thermal** (maps live CPU/GPU temperature to color), **Audio Pulse** (WASAPI system audio loopback RMS level), and **Screen Ambient** (low-resolution GDI average color sampled from the primary display center; may return black for DRM-protected or exclusive-fullscreen content).
+  Static, Breathing, Rainbow Wave, Spectrum Cycle, Tri Palette, Dual Fade, Fireplace, Aurora, Sunset, Ocean, Comet, Twinkle, Heartbeat, Lava Flow, Pastel Flow, Cyber Pulse, Storm, Cinema Dim, Daylight (`2700 K–6500 K`), Strobe, Alert Beacon, **Thermal** (maps live CPU/GPU temperature to color), **Audio Pulse** (WASAPI system audio loopback RMS level), and **Screen Ambient** (follows the picture on the screen you select, like a TV backlight: ~30 Hz DXGI Desktop Duplication with GPU downscaling, dominant-color detection, black-bar removal, smooth time-based transitions, and an optional screen edge per device; frames stay in memory on this PC; DRM-protected video is hidden by Windows, so the lights pulse your chosen colors with the system sound instead).
 
 - **Read-Only Hardware Monitor (No Fan Control / No Overclocking)**
   - **Strict Read-Only Guarantee:** KromNod contains **no** fan-speed control, fan-curve editing, overclocking, voltage tuning, or power-limit adjustment code.
@@ -89,7 +89,7 @@ Requires [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows x64:
 Proprietary third-party binaries are **never** redistributed in this repository. To use native MSI Mystic Light integration alongside MSI Center:
 1. Download the official `MysticLight_SDK_x64.dll` directly from MSI.
 2. Place it in the same directory as `KromNod.exe`.
-3. Run KromNod as Administrator when using MSI Mystic Light IPC (required by Windows UIPI to communicate with `LEDKeeper2.exe`).
+3. Start KromNod. Once an MSI device is saved, it asks for administrator permission at launch (required by Windows UIPI to communicate with `LEDKeeper2.exe`); if you decline, it opens without MSI lighting. For the very first connection, use **Restart as Administrator** in the app settings.
 
 ### Privacy & Local Storage
 KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All preferences, saved colors, presets, and user-added device addresses are stored locally in `%APPDATA%\KromNod\state.json`. Network traffic only occurs on your local machine/LAN when you explicitly configure local protocols (`OpenRGB`, `Razer Chroma`, `WLED`, `Govee LAN`).
@@ -113,9 +113,9 @@ KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All
 
 ### Özellikler ve Dürüst Teknik Kapsam
 
-- **Ana Saat Senkronizasyon Motoru (`~22 Hz`)**
+- **Ana Saat Senkronizasyon Motoru (`~30 Hz`)**
   - Tüm aktif ışık efektlerini tek bir monotonik `Stopwatch` saatine göre hesaplayarak yazılımsal efekt fazını cihazlar arasında hizalar.
-  - **Dalga Yayılımı (`%0–%100`):** `%0` seçildiğinde etkin tüm cihazlara birebir aynı hesaplanan renk gönderilir; yüksek değerlerde efekt fazı cihaz sırasına (`#1, #2, ...`) göre kayarak akar.
+  - **Dalga Yayılımı (`%0–%100`):** `%0` seçildiğinde etkin tüm cihazlara birebir aynı hesaplanan renk gönderilir; yüksek değerlerde efekt fazı gruptan gruba kayarak akar. Aynı gruptaki ışıklar hep aynı fazda kalır ve hazır paletlerde aynı rengi alır.
   - **Cihaz Bazlı Gecikme Telafisi (`-200 ms` ile `+200 ms`):** Daha yavaş kablosuz cihazların (ör. Bluetooth LE şeritlerin) faz zamanlamasını kablolu cihazlara göre elle dengelemenizi sağlar.
   - **Cihaz Bazlı RGB Kanal Kalibrasyonu (`%20–%150`):** Farklı LED şeritler arasındaki renk tonu sapmalarını R, G ve B çarpanlarıyla dengelemenizi sağlar.
   - **Engellemesiz Paralel Gönderim:** Her cihaz kendi gönderim kilidiyle çalışır; yavaş veya bağlantısı kopmuş bir kablosuz cihaz diğer kontrolcüleri bekletmez.
@@ -138,7 +138,7 @@ KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All
   *Uyumluluk Notu:* Protokoller belgelenmiş üretici ve topluluk çerçeve formatlarına göre uygulanmıştır. Piyasadaki her donanım revizyonu ve yazılım sürümü tek tek fiziksel olarak test edilmemiştir; uyumluluk model ve firmware sürümüne göre değişebilir. Üçüncü parti yazılımlar (`OpenRGB`, `Razer Synapse`, `MSI Center`, `HWiNFO64`) KromNod ile birlikte dağıtılmaz; kullanmak isterseniz ayrıca kurmanız gerekir.
 
 - **24 Yerleşik Yazılım Efekti**
-  Sabit Renk, Nefes, Gökkuşağı Dalga, Spektrum Döngü, Üçlü Palet, Çift Geçiş, Şömine, Kuzey Işıkları, Gün Batımı, Okyanus, Kuyruklu Yıldız, Yıldız Parıltı, Nabız, Lav Akışı, Pastel Akış, Yeşil Nabız, Fırtına, Gece Sinema, Gün Işığı (`2700 K–6500 K`), Flaş/Strobe, Acil Çakar, **Sıcaklık Reaktif** (anlık CPU/GPU °C değerine göre renk), **Müzik Nabzı** (WASAPI sistem sesi geri döngüsü RMS seviyesi) ve **Ekran Uyumu** (birincil ekranın orta bölgesinden düşük çözünürlüklü GDI ortalama renk örneklemesi; DRM korumalı veya tam ekran özel içeriklerde siyah dönebilir).
+  Sabit Renk, Nefes, Gökkuşağı Dalga, Spektrum Döngü, Üçlü Palet, Çift Geçiş, Şömine, Kuzey Işıkları, Gün Batımı, Okyanus, Kuyruklu Yıldız, Yıldız Parıltı, Nabız, Lav Akışı, Pastel Akış, Yeşil Nabız, Fırtına, Gece Sinema, Gün Işığı (`2700 K–6500 K`), Flaş/Strobe, Acil Çakar, **Sıcaklık Reaktif** (anlık CPU/GPU °C değerine göre renk), **Müzik Nabzı** (WASAPI sistem sesi geri döngüsü RMS seviyesi) ve **Ekran Uyumu** (seçtiğiniz ekrandaki görüntüyü TV arkası ışık gibi izler: ekran kartında küçültülen ~30 Hz DXGI Desktop Duplication, baskın renk seçimi, siyah bantları ayıklama, yumuşak geçiş ve cihaz başına isteğe bağlı ekran kenarı; kareler yalnızca bu bilgisayarın belleğinde işlenir; DRM korumalı görüntüyü Windows gizlediği için o sırada seçtiğiniz renkler sistem sesiyle dalgalanır).
 
 - **Salt Okunur Sistem İzleme (Fan Kontrolü Yok / Overclock Yok)**
   - **Kesin Salt Okunur Garantisi:** KromNod içinde fan hızı değiştirme, fan eğrisi düzenleme, overclock (hız aşırtma), voltaj veya güç limiti değiştirme kodu **kesinlikle bulunmaz**.
@@ -176,7 +176,7 @@ Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download) gerek
 Üçüncü parti tescilli ikili dosyalar bu depoda **dağıtılmaz**. MSI Center ile birlikte yerel MSI anakart kontrolü kullanmak için:
 1. Resmi `MysticLight_SDK_x64.dll` dosyasını doğrudan MSI'dan indirin.
 2. `KromNod.exe` ile aynı klasöre koyun.
-3. `LEDKeeper2.exe` ile Windows UIPI engeli olmadan haberleşebilmesi için KromNod'u Yönetici olarak başlatın.
+3. KromNod'u başlatın. Kayıtlı bir MSI cihazı varsa açılışta yönetici izni ister (Windows UIPI, `LEDKeeper2.exe` ile haberleşmek için bunu zorunlu tutar); reddederseniz MSI ışıkları olmadan açılır. İlk bağlantı için uygulama ayarlarındaki **Yönetici Olarak Yeniden Başlat** seçeneğini kullanın.
 
 ### Gizlilik ve Yerel Depolama
 KromNod hiçbir analitik, telemetri, reklam, bulut senkronizasyonu veya kullanıcı hesabı içermez. Tüm tercihler, kayıtlı renkler, profiller ve eklediğiniz cihaz adresleri yalnızca kendi bilgisayarınızda `%APPDATA%\KromNod\state.json` dosyasında saklanır. Ağ iletişimi yalnızca yerel makine/yerel ağ protokollerini (`OpenRGB`, `Razer Chroma`, `WLED`, `Govee LAN`) siz eklediğinizde gerçekleşir.

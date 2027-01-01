@@ -209,6 +209,8 @@ function renderAll() {
   document.getElementById("chk-autosync").checked = app.autoSync !== false;
   document.getElementById("stage-proto-count").textContent = `${devs.length}`;
 
+  renderScreenCard(app, g, devs);
+
   const efGrid = document.getElementById("effect-grid");
   efGrid.innerHTML = "";
   for (const ef of EFFECTS) {
@@ -340,6 +342,32 @@ function renderAll() {
 }
 
 // ---------- VIEW 1: Clean Zone Selector Cards ----------
+function renderScreenCard(app, g, devs) {
+  const on = g.effect === "screen_ambient";
+  document.getElementById("screen-card").hidden = !on;
+  // Bu efektte hız kaydırıcısı renk geçişinin yumuşaklığını ayarlar.
+  document.querySelector('[data-i18n="speed"]').textContent = t(on ? "screenResponse" : "speed");
+  if (!on) return;
+
+  const screens = serverData.screens || [];
+  const sel = document.getElementById("sel-screen");
+  const current = screens.some(s => s.id === app.screenMonitor) ? app.screenMonitor : screens.find(s => s.primary)?.id;
+  sel.innerHTML = screens.map(s =>
+    `<option value="${esc(s.id)}" ${s.id === current ? "selected" : ""}>${t("screenName")} ${esc(s.number)} · ${s.width}×${s.height}${s.primary ? ` (${t("screenPrimary")})` : ""}</option>`).join("");
+  sel.onchange = () => { app.screenMonitor = sel.value; send({ action: "setScreenMonitor", id: sel.value }); };
+
+  const box = document.getElementById("screen-zones");
+  box.innerHTML = "";
+  for (const d of devs.filter(x => x.enabled)) {
+    const row = document.createElement("label");
+    row.className = "screen-field";
+    row.innerHTML = `<span title="${esc(d.name)}">${esc(d.name)}</span><select>${["full", "left", "right", "top", "bottom"].map(z =>
+      `<option value="${z}" ${z === (d.screenZone || "full") ? "selected" : ""}>${t("zone_" + z)}</option>`).join("")}</select>`;
+    row.querySelector("select").onchange = e => { d.screenZone = e.target.value; send({ action: "updateDevice", id: d.id, screenZone: e.target.value }); };
+    box.appendChild(row);
+  }
+}
+
 function renderZoneCards(devs) {
   const wrap = document.getElementById("zone-cards");
   document.getElementById("zone-count-pill").textContent = `${devs.length}`;
@@ -504,6 +532,7 @@ function renderPalettesView(devs) {
   const pg = document.getElementById("palette-grid");
   pg.innerHTML = "";
   const palettes = serverData.appState.palettes || [];
+  const groupIds = [...new Set(devs.map(d => d.groupId))];
   for (const p of palettes) {
     const card = document.createElement("div");
     card.className = "palette-card";
@@ -517,7 +546,7 @@ function renderPalettesView(devs) {
         lbl = e.target.slice(6) === "g-inner" ? (lang() === "en" ? "PC" : "PC") : "LED";
       } else if (e.target.startsWith("slot:")) {
         const sIdx = parseInt(e.target.slice(5), 10);
-        lbl = devs[sIdx] ? devs[sIdx].name : e.primaryHex;
+        lbl = devs.filter(d => groupIds.indexOf(d.groupId) === sIdx).map(d => d.name).join(" + ") || e.primaryHex;
       }
       return `<div class="pal-band" style="background:${e.primaryHex}" title="${esc(lbl)} · ${e.primaryHex}"><span style="${bandInk(e.primaryHex)}">${esc(lbl)}</span></div>`;
     }).join("");
@@ -535,12 +564,12 @@ function renderPalettesView(devs) {
     `;
     card.querySelector('[data-a="apply"]').onclick = () => {
       if (previewMode) {
-        entries.forEach((e, i) => {
+        entries.forEach(e => {
           if (e.target.startsWith("device:")) {
             const d = devs.find(x => x.id === e.target.slice(7));
             if (d) { d.useOwnColors = true; d.ownPrimaryHex = e.primaryHex; }
-          } else if (e.target.startsWith("slot:") && devs[i]) {
-            devs[i].useOwnColors = true; devs[i].ownPrimaryHex = e.primaryHex;
+          } else if (e.target.startsWith("slot:")) {
+            for (const d of devs.filter(x => groupIds.indexOf(x.groupId) === +e.target.slice(5))) { d.useOwnColors = true; d.ownPrimaryHex = e.primaryHex; }
           }
         });
         showToast(palName(p));
@@ -1050,7 +1079,7 @@ if (window.chrome && window.chrome.webview) {
     const m = ev.data;
     if (!m) return;
     if (m.type === "state") { serverData = m.data; renderAll(); }
-    else if (m.type === "frames") updateLiveFrames(m.data);
+    else if (m.type === "frames") { updateLiveFrames(m.data); document.getElementById("screen-protected").hidden = !m.screenProtected; }
     else if (m.type === "telemetry") renderTelemetry(m.data, m.history);
     else if (m.type === "toast") showToast(m.message);
   });
@@ -1063,6 +1092,10 @@ if (previewMode) {
     pcInfo: { motherboardModel: "Sample B850 Board", conflictGuardActive: true },
     serialPorts: ["COM3"],
     bleDiscovered: [],
+    screens: [
+      { id: "s2", number: "2", width: 1920, height: 1080, primary: false },
+      { id: "s1", number: "1", width: 2560, height: 1440, primary: true }
+    ],
     providers: {
       openrgb: { connected: true, message: "2 OpenRGB zones connected" },
       razer: { connected: false, message: "Ready" },
@@ -1078,13 +1111,13 @@ if (previewMode) {
       syncAll: true,
       autoSync: true,
       activePresetId: "pre-amber-flow",
-      globalState: { power: true, effect: "static", primaryHex: "#E07B10", secondaryHex: "#C85A3A", tertiaryHex: "#CBB59B", brightness: 92, speed: 46, waveSpread: 35, kelvin: 4200 },
+      globalState: { power: true, effect: new URLSearchParams(location.search).get("effect") || "static", primaryHex: "#E07B10", secondaryHex: "#C85A3A", tertiaryHex: "#CBB59B", brightness: 92, speed: 46, waveSpread: 35, kelvin: 4200 },
       groups: [{ id: "g-outer", name: "" }, { id: "g-inner", name: "" }],
       devices: [
-        { id: "d1", name: "CPU Fan", protocol: "openrgb", address: "0:0", ledCount: 16, enabled: true, connected: true, zoneOrder: 0, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#B06270", liveHex: "#B06270" },
-        { id: "d2", name: "Kasa Fanları", protocol: "openrgb", address: "0:1", ledCount: 24, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#C85A3A", liveHex: "#C85A3A" },
-        { id: "d3", name: "Masa Şerit Sol", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" },
-        { id: "d4", name: "Masa Şerit Sağ", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" }
+        { id: "d1", groupId: "g-inner", name: "CPU Fan", protocol: "openrgb", address: "0:0", ledCount: 16, enabled: true, connected: true, zoneOrder: 0, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#B06270", liveHex: "#B06270" },
+        { id: "d2", groupId: "g-inner", name: "Kasa Fanları", protocol: "openrgb", address: "0:1", ledCount: 24, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#C85A3A", liveHex: "#C85A3A" },
+        { id: "d3", groupId: "g-outer", name: "Masa Şerit Sol", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" },
+        { id: "d4", groupId: "g-outer", name: "Masa Şerit Sağ", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" }
       ],
       savedColors: [
         { id: "c-amber", name: "Kehribar", hex: "#E07B10", source: "preset" },

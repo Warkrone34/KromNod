@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using KromNod.Models;
 using KromNod.Services.Providers;
 using NAudio.Wave;
@@ -10,7 +8,7 @@ namespace KromNod.Services;
 
 /// <summary>
 /// High-precision Auto-Sync RGB engine with per-device Latest-Wins mailbox dispatch:
-///   - Single monotonic Stopwatch master clock (~22 Hz evaluation)
+///   - Single monotonic Stopwatch master clock (~30 Hz evaluation)
 ///   - Automatic real-time per-device send latency measurement (EMA)
 ///   - Predictive phase lead-time in animated effects (BLE receives future frame by measured latency)
 ///   - Micro-delay alignment on instant static/color changes so fast wired/MSI and slower BLE snap together
@@ -18,6 +16,8 @@ namespace KromNod.Services;
 /// </summary>
 public sealed class SyncEngineService : IDisposable
 {
+    private const string ScreenEffect = "screen_ambient";
+
     private sealed class DeviceMailbox
     {
         public readonly object Lock = new();
@@ -27,6 +27,7 @@ public sealed class SyncEngineService : IDisposable
         public int PendingR, PendingG, PendingB;
         public bool PendingForce;
         public int PendingDelayMs;
+        public bool Smooth;
         public bool HasPending;
         public int LastSentR = -1, LastSentG = -1, LastSentB = -1;
         public long LastSendTickMs;
@@ -47,9 +48,19 @@ public sealed class SyncEngineService : IDisposable
     private WasapiLoopbackCapture? _audio;
     private float _audioLevel;
     private bool _audioActive;
+    private readonly object _audioLock = new();
+    private bool _wasProtected;
 
-    private DateTime _lastScreenSampleUtc = DateTime.MinValue;
-    private (double R, double G, double B) _screenAvg = (236, 169, 70);
+    public bool ScreenProtected => _screen.ProtectedContent;
+
+    private sealed class ScreenSmoothState
+    {
+        public (double R, double G, double B) Mid, Color;
+        public double LastMs = double.NegativeInfinity;
+    }
+
+    private readonly ScreenAmbientService _screen = new();
+    private readonly ConcurrentDictionary<string, ScreenSmoothState> _screenSmooth = new();
     private bool _disposed;
 
     public event Action<List<LiveDeviceFrame>>? FramePublished;
@@ -62,7 +73,11 @@ public sealed class SyncEngineService : IDisposable
         _settings = settings;
         _providers = providers;
         _monitor = monitor;
-        _tickTimer = new System.Threading.Timer(_ => Tick(false), null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(45));
+        _tickTimer = new System.Threading.Timer(_ =>
+        {
+            // Cihaz listesi arayüzden değişirken numaralandırma bozulabilir; o kare atlanır, uygulama çökmez.
+            try { Tick(false); } catch (InvalidOperationException) { }
+        }, null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(33));
         UpdateAudioState();
     }
 
@@ -91,9 +106,16 @@ public sealed class SyncEngineService : IDisposable
 
     public void UpdateAudioState()
     {
+        lock (_audioLock) UpdateAudioStateLocked();
+    }
+
+    private void UpdateAudioStateLocked()
+    {
         bool needAudio = _settings.State.SyncAll
             ? (_settings.State.GlobalState.Power && _settings.State.GlobalState.Effect == "audio_pulse")
             : _settings.State.Devices.Any(d => d.Enabled && d.State.Power && d.State.Effect == "audio_pulse");
+
+        needAudio |= _screen.ProtectedContent;
 
         if (needAudio && !_audioActive)
         {
@@ -114,7 +136,11 @@ public sealed class SyncEngineService : IDisposable
 
     private void OnAudioData(object? sender, WaveInEventArgs e)
     {
-        if (e.BytesRecorded < 4) return;
+        if (e.BytesRecorded < 4)
+        {
+            _audioLevel *= 0.84f; // ses durunca son seviyede takılı kalmasın
+            return;
+        }
         float sumSq = 0;
         int count = e.BytesRecorded / 4;
         for (int i = 0; i < e.BytesRecorded - 3; i += 4)
@@ -146,54 +172,44 @@ public sealed class SyncEngineService : IDisposable
         _audioLevel = 0;
     }
 
-    private void SampleScreenIfNeeded(bool needed)
+    /// <summary>
+    /// Ekran rengine doğru, kare hızından bağımsız yumuşatma. Hız kaydırıcısı geçiş süresini belirler.
+    /// </summary>
+    private (double R, double G, double B)? SmoothScreenColor(UniversalLightDevice dev, LightingParams st)
     {
-        if (!needed) return;
-        if ((DateTime.UtcNow - _lastScreenSampleUtc).TotalMilliseconds < 95) return;
-        _lastScreenSampleUtc = DateTime.UtcNow;
-
-        try
+        if (_screen.GetColor(dev.ScreenZone) is not { } target) return null;
+        if (_screen.ProtectedContent) target = ProtectedFallback(st);
+        var s = _screenSmooth.GetOrAdd(dev.Id, _ => new ScreenSmoothState());
+        lock (s)
         {
-            var bounds = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
-            int sw = Math.Clamp(bounds.Width / 2, 160, 960);
-            int sh = Math.Clamp(bounds.Height / 2, 90, 540);
-            int sx = bounds.X + (bounds.Width - sw) / 2;
-            int sy = bounds.Y + (bounds.Height - sh) / 2;
-
-            using var bmp = new Bitmap(16, 9, PixelFormat.Format24bppRgb);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.CopyFromScreen(sx, sy, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
-            }
-
-            long rSum = 0, gSum = 0, bSum = 0;
-            int total = 16 * 9;
-            var data = bmp.LockBits(new Rectangle(0, 0, 16, 9), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-            try
-            {
-                unsafe
-                {
-                    byte* basePtr = (byte*)data.Scan0;
-                    for (int y = 0; y < 9; y++)
-                    {
-                        byte* row = basePtr + y * data.Stride;
-                        for (int x = 0; x < 16; x++)
-                        {
-                            bSum += row[x * 3];
-                            gSum += row[x * 3 + 1];
-                            rSum += row[x * 3 + 2];
-                        }
-                    }
-                }
-            }
-            finally { bmp.UnlockBits(data); }
-
-            _screenAvg = (
-                _screenAvg.R * 0.65 + (rSum / (double)total) * 0.35,
-                _screenAvg.G * 0.65 + (gSum / (double)total) * 0.35,
-                _screenAvg.B * 0.65 + (bSum / (double)total) * 0.35);
+            double now = _clock.Elapsed.TotalMilliseconds;
+            (s.Mid, s.Color) = ScreenStep(s.Mid, s.Color, target, now - s.LastMs, st.Speed);
+            s.LastMs = now;
+            return s.Color;
         }
-        catch { }
+    }
+
+    /// <summary>Korumalı yayında görüntü okunamaz: seçili iki renk, sistem sesinin seviyesiyle dalgalanır.</summary>
+    private (double R, double G, double B) ProtectedFallback(LightingParams st)
+    {
+        var c1 = RgbColor.FromHex(st.PrimaryHex);
+        var c2 = RgbColor.FromHex(st.SecondaryHex);
+        double level = _audioLevel;
+        var mix = Lerp((c1.R, c1.G, c1.B), (c2.R, c2.G, c2.B), level * 0.7);
+        return Scale(ScreenColorAnalyzer.SrgbToLed(mix.Item1, mix.Item2, mix.Item3), 0.22 + 0.78 * level);
+    }
+
+    /// <summary>
+    /// İki kademeli yumuşatma: geçiş yavaş başlar, yavaş biter; sahne kesilse bile ani sıçrama olmaz.
+    /// Hız 1..100 → geçişin %95'i yaklaşık 4 sn .. 0,25 sn.
+    /// </summary>
+    public static ((double R, double G, double B) Mid, (double R, double G, double B) Color) ScreenStep(
+        (double R, double G, double B) mid, (double R, double G, double B) color, (double R, double G, double B) target, double dtMs, int speed)
+    {
+        double tauMs = 850.0 * Math.Pow(50.0 / 850.0, (Math.Clamp(speed, 1, 100) - 1) / 99.0);
+        double a = 1.0 - Math.Exp(-Math.Max(0, dtMs) / tauMs);
+        mid = Lerp(mid, target, a);
+        return (mid, Lerp(color, mid, a));
     }
 
     private static double DefaultLatencyMs(string protocol) => protocol switch
@@ -274,9 +290,12 @@ public sealed class SyncEngineService : IDisposable
                     : (dev.Protocol == "msi" ? 50 : 35);
 
                 long elapsedSinceLast = _clock.ElapsedMilliseconds - mb.LastSendTickMs;
-                if (!force && elapsedSinceLast < minIntervalMs)
+                if (!force && (IsBle(dev.Protocol) || elapsedSinceLast < minIntervalMs))
                 {
-                    int wait = (int)(minIntervalMs - elapsedSinceLast);
+                    // BLE şeritler ortak saat dilimini bekler; böylece hepsi aynı anda aynı kareyi gönderir.
+                    int wait = IsBle(dev.Protocol)
+                        ? (int)(minIntervalMs - _clock.ElapsedMilliseconds % minIntervalMs)
+                        : (int)(minIntervalMs - elapsedSinceLast);
                     if (wait > 0) { try { await Task.Delay(wait, ct); } catch { break; } }
                     // Grab freshest color if updated during pacing wait
                     lock (mb.Lock)
@@ -295,7 +314,7 @@ public sealed class SyncEngineService : IDisposable
                 int delta = Math.Abs(r - mb.LastSentR) + Math.Abs(g - mb.LastSentG) + Math.Abs(b - mb.LastSentB);
                 if (!force && mb.LastSentR >= 0)
                 {
-                    int threshold = IsBle(dev.Protocol) ? 6 : 2;
+                    int threshold = mb.Smooth ? 2 : IsBle(dev.Protocol) ? 6 : 2; // yavaş ekran geçişleri basamaklanmasın
                     if (delta < threshold) continue;
                 }
 
@@ -323,16 +342,21 @@ public sealed class SyncEngineService : IDisposable
         if (_disposed) return;
 
         var devices = _settings.State.Devices.Where(d => d.Enabled).OrderBy(d => d.ZoneOrder).ToList();
+        bool needScreen = _settings.State.SyncAll
+            ? (devices.Count > 0 && _settings.State.GlobalState.Power && _settings.State.GlobalState.Effect == ScreenEffect)
+            : devices.Any(d => d.State.Power && d.State.Effect == ScreenEffect);
+        _screen.Update(needScreen, _settings.State.ScreenMonitor);
+        if (_screen.ProtectedContent != _wasProtected)
+        {
+            _wasProtected = _screen.ProtectedContent;
+            DiagLog.Write($"Screen protected content: {_wasProtected}");
+            UpdateAudioState();
+        }
         if (devices.Count == 0) return;
 
         double masterSec = _clock.Elapsed.TotalSeconds;
         double maxTemp = Math.Max(_monitor.Latest.CpuTempC ?? 42, _monitor.Latest.GpuTempC ?? 42);
         bool autoSync = _settings.State.AutoSync;
-
-        bool needScreen = _settings.State.SyncAll
-            ? (_settings.State.GlobalState.Power && _settings.State.GlobalState.Effect == "screen_ambient")
-            : devices.Any(d => d.State.Power && d.State.Effect == "screen_ambient");
-        SampleScreenIfNeeded(needScreen);
 
         // Determine slowest connected device latency for instant-change alignment
         double maxActiveLatencyMs = 0;
@@ -346,8 +370,15 @@ public sealed class SyncEngineService : IDisposable
             }
         }
 
+        // BLE şeritler ortak gecikmeyle hesaplanır: küçük ölçüm farkları iki şeridi farklı kareye düşürmesin.
+        double bleLatencyMs = devices.Where(d => IsBle(d.Protocol))
+            .Select(d => _mailboxes.TryGetValue(d.Id, out var m) ? m.EmaLatencyMs : DefaultLatencyMs(d.Protocol))
+            .DefaultIfEmpty(0).Average();
+
         var frames = new List<LiveDeviceFrame>(devices.Count);
         int count = devices.Count;
+        // Aynı gruptaki ışıklar aynı fazda yanar; Dalga Yayılımı yalnızca gruplar arasında kayar.
+        var groups = devices.Select(d => d.GroupId).Distinct().ToList();
 
         for (int i = 0; i < count; i++)
         {
@@ -361,25 +392,38 @@ public sealed class SyncEngineService : IDisposable
                 : DefaultLatencyMs(dev.Protocol);
             dev.MeasuredLatencyMs = Math.Round(measuredMs, 0);
 
-            double normPos = count <= 1 ? 0.0 : i / (double)(count - 1);
+            double normPos = groups.Count <= 1 ? 0.0 : groups.IndexOf(dev.GroupId) / (double)(groups.Count - 1);
             double spread = Math.Clamp(st.WaveSpread, 0, 100) / 100.0;
             double phaseOffset = normPos * spread;
 
             // Predictive lead-time: slow devices receive the frame slightly ahead in time
             // so all devices physically display the exact same phase simultaneously
             double totalLeadMs = autoSync
-                ? (measuredMs + dev.LatencyOffsetMs)
+                ? ((IsBle(dev.Protocol) ? bleLatencyMs : measuredMs) + dev.LatencyOffsetMs)
                 : dev.LatencyOffsetMs;
             double evalSec = masterSec + (totalLeadMs / 1000.0);
 
-            var rawRgb = EvaluateEffect(st, evalSec, phaseOffset, maxTemp);
+            bool isScreen = st.Power && st.Effect == ScreenEffect;
+            var screenRgb = isScreen ? SmoothScreenColor(dev, st) : null;
+            if (isScreen && screenRgb == null)
+            {
+                // İlk ekran karesi henüz gelmedi: ışık eski renginde kalsın, sahte renk gönderilmesin.
+                frames.Add(new LiveDeviceFrame { Id = dev.Id, Hex = dev.LiveHex, Connected = dev.Connected, MeasuredLatencyMs = (int)Math.Round(measuredMs) });
+                continue;
+            }
+
+            var color = EvaluateEffect(st, evalSec, phaseOffset, maxTemp, screenRgb ?? default);
+            var rawRgb = ToLed(color, st.Brightness, isScreen);
             int r = Math.Clamp((int)Math.Round(rawRgb.R * Math.Clamp(dev.CalR, 0.2, 1.5)), 0, 255);
             int g = Math.Clamp((int)Math.Round(rawRgb.G * Math.Clamp(dev.CalG, 0.2, 1.5)), 0, 255);
             int b = Math.Clamp((int)Math.Round(rawRgb.B * Math.Clamp(dev.CalB, 0.2, 1.5)), 0, 255);
 
             bool connected = prov?.IsConnected(dev) ?? false;
             dev.Connected = connected;
-            dev.LiveHex = $"#{r:X2}{g:X2}{b:X2}";
+            // Arayüz LED'e giden kısılmış PWM değerini değil, gözün gördüğü rengi gösterir.
+            dev.LiveHex = (isScreen
+                ? new RgbColor((int)ScreenColorAnalyzer.LedToSrgb(color.R), (int)ScreenColorAnalyzer.LedToSrgb(color.G), (int)ScreenColorAnalyzer.LedToSrgb(color.B))
+                : new RgbColor((int)Math.Round(color.R), (int)Math.Round(color.G), (int)Math.Round(color.B))).ToHex();
             frames.Add(new LiveDeviceFrame
             {
                 Id = dev.Id,
@@ -415,7 +459,8 @@ public sealed class SyncEngineService : IDisposable
                     mb.PendingG = g;
                     mb.PendingB = b;
                     mb.PendingForce = mb.PendingForce || mustSend;
-                    mb.PendingDelayMs = instantAlignDelay;
+                    mb.PendingDelayMs = isScreen ? 0 : instantAlignDelay;
+                    mb.Smooth = isScreen;
                     mb.HasPending = true;
                     shouldSignal = true;
                 }
@@ -444,7 +489,9 @@ public sealed class SyncEngineService : IDisposable
         TertiaryHex = string.IsNullOrEmpty(dev.OwnTertiaryHex) ? st.TertiaryHex : dev.OwnTertiaryHex
     };
 
-    public (int R, int G, int B) EvaluateEffect(LightingParams st, double sec, double pos, double maxTempC)
+    /// <summary>Efektin sRGB rengi (Ekran Uyumu'nda doğrusal LED düzeyi); parlaklık burada uygulanmaz.</summary>
+    public (double R, double G, double B) EvaluateEffect(LightingParams st, double sec, double pos, double maxTempC,
+        (double R, double G, double B) screen = default)
     {
         if (!st.Power || st.Brightness <= 0) return (0, 0, 0);
 
@@ -455,9 +502,8 @@ public sealed class SyncEngineService : IDisposable
         double speed = 0.25 + (Math.Clamp(st.Speed, 1, 100) / 100.0) * 2.5;
         double t = sec * speed;
         double ph = t - pos * 1.4;
-        double bright = Math.Clamp(st.Brightness, 0, 100) / 100.0;
 
-        (double r, double g, double b) = st.Effect switch
+        return st.Effect switch
         {
             "static" => (c1.R, c1.G, c1.B),
             "breathing" => Scale((c1.R, c1.G, c1.B), 0.10 + 0.90 * (0.5 + 0.5 * Math.Sin(ph * 1.6))),
@@ -491,26 +537,30 @@ public sealed class SyncEngineService : IDisposable
                 Scale((c1.R, c1.G, c1.B), 0.12 + 0.88 * _audioLevel),
                 (c2.R, c2.G, c2.B),
                 Math.Clamp((_audioLevel - 0.45) * 1.7, 0, 1)),
-            "screen_ambient" => _screenAvg,
+            ScreenEffect => screen,
             _ => (c1.R, c1.G, c1.B)
         };
+    }
+
+    public static (double R, double G, double B) ToLed((double R, double G, double B) color, int brightness, bool alreadyLinear)
+    {
+        var (r, g, b) = alreadyLinear ? color : ScreenColorAnalyzer.SrgbToLed(color.R, color.G, color.B);
+        double bright = Math.Clamp(brightness, 0, 100) / 100.0;
+        // Çok düşük PWM'de 8 bit adımlar göze basamaklı görünür; ekran efektinde alt uç biraz yukarı alınır.
+        if (alreadyLinear) bright = Math.Pow(bright, 0.75);
 
         // Preserve hue ratio at low brightness on cheap RGB strips (avoid crushing minor channels to 0)
         double sr = r * bright;
         double sg = g * bright;
         double sb = b * bright;
-        if (bright > 0.02 && bright < 0.45)
+        if (bright > 0.02 && bright < 0.45 && !alreadyLinear)
         {
             if (r > 15 && sr < 6) sr = 6;
             if (g > 15 && sg < 6) sg = 6;
             if (b > 15 && sb < 6) sb = 6;
         }
 
-        return (
-            Math.Clamp((int)Math.Round(sr), 0, 255),
-            Math.Clamp((int)Math.Round(sg), 0, 255),
-            Math.Clamp((int)Math.Round(sb), 0, 255)
-        );
+        return (sr, sg, sb);
     }
 
     private static (double, double, double) EvalFire(double ph)
@@ -605,6 +655,7 @@ public sealed class SyncEngineService : IDisposable
         _disposed = true;
         _cts.Cancel();
         _tickTimer.Dispose();
+        _screen.Dispose();
         StopAudio();
     }
 }

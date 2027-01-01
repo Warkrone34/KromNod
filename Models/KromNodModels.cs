@@ -64,6 +64,7 @@ public sealed class UniversalLightDevice
     public string OwnPrimaryHex { get; set; } = "";
     public string OwnSecondaryHex { get; set; } = "";
     public string OwnTertiaryHex { get; set; } = "";
+    public string ScreenZone { get; set; } = "full";   // Ekran Uyumu: full | left | right | top | bottom
     public LightingParams State { get; set; } = new();
 
     [JsonIgnore]
@@ -141,6 +142,7 @@ public sealed class AppState
     public bool OnboardingCompleted { get; set; } = false;
     public bool SyncAll { get; set; } = true;
     public bool AutoSync { get; set; } = true;
+    public string ScreenMonitor { get; set; } = "";      // Ekran Uyumu kaynağı (\\.\DISPLAYn); boş = ana ekran
     public string ActivePresetId { get; set; } = "pre-amber-flow";
     public LightingParams GlobalState { get; set; } = new();
     public ProviderEndpoints Endpoints { get; set; } = new();
@@ -197,6 +199,15 @@ public sealed class TelemetryHistoryPoint
     public double? GpuTemp { get; set; }
     public double? CpuFanRpm { get; set; }
     public double? CaseFanAvgRpm { get; set; }
+}
+
+public sealed class ScreenInfo
+{
+    public string Id { get; set; } = "";
+    public string Number { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Primary { get; set; }
 }
 
 public sealed class LiveDeviceFrame

@@ -214,7 +214,7 @@ public partial class MainWindow : Window
         if (!_webReady || !IsVisible) return;
         if ((DateTime.UtcNow - _lastFramePushUtc).TotalMilliseconds < 65) return;
         _lastFramePushUtc = DateTime.UtcNow;
-        Post(new { type = "frames", data = frames });
+        Post(new { type = "frames", data = frames, screenProtected = _sync.ScreenProtected });
     }
 
     public void PushState()
@@ -232,6 +232,7 @@ public partial class MainWindow : Window
                 pcInfo = _pcInfo,
                 bleScanning = _ble.IsScanning,
                 bleDiscovered = _ble.GetDiscovered(),
+                screens = ScreenAmbientService.ListScreens(),
                 serialPorts = SerialAdalightProvider.ListAvailablePorts(),
                 providers = new
                 {
@@ -308,6 +309,12 @@ public partial class MainWindow : Window
                     _settings.State.AutoSync = r.GetProperty("autoSync").GetBoolean();
                     _settings.Save();
                     _sync.ForceSyncNow();
+                    PushState();
+                    break;
+
+                case "setScreenMonitor":
+                    _settings.State.ScreenMonitor = r.GetProperty("id").GetString() ?? "";
+                    _settings.Save();
                     PushState();
                     break;
 
@@ -412,6 +419,7 @@ public partial class MainWindow : Window
                             if (r.TryGetProperty("calR", out var cr)) dev.CalR = Math.Clamp(cr.GetDouble(), 0.2, 1.5);
                             if (r.TryGetProperty("calG", out var cg)) dev.CalG = Math.Clamp(cg.GetDouble(), 0.2, 1.5);
                             if (r.TryGetProperty("calB", out var cb)) dev.CalB = Math.Clamp(cb.GetDouble(), 0.2, 1.5);
+                            if (r.TryGetProperty("screenZone", out var sz) && ScreenColorAnalyzer.Zones.Contains(sz.GetString())) dev.ScreenZone = sz.GetString()!;
                             if (r.TryGetProperty("ledCount", out var lcnt)) dev.LedCount = Math.Clamp(lcnt.GetInt32(), 1, 300);
                             _settings.Save();
                             _sync.ForceSyncNow();
@@ -541,7 +549,7 @@ public partial class MainWindow : Window
                     {
                         try
                         {
-                            Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
+                            Process.Start(new ProcessStartInfo(exe, App.ElevatedRestartArg) { UseShellExecute = true, Verb = "runas" });
                             _forceExit = true;
                             (System.Windows.Application.Current as App)?.ExitApplication();
                         }
@@ -629,10 +637,12 @@ public partial class MainWindow : Window
         var slotEntries = pal.Entries.Where(x => x.Target.StartsWith("slot:")).ToList();
         if (slotEntries.Count > 0)
         {
-            for (int i = 0; i < devices.Count; i++)
+            // Hazır palet renkleri gruplara dağıtılır: aynı gruptaki şeritler hep aynı rengi alır.
+            var groups = devices.Select(d => d.GroupId).Distinct().ToList();
+            foreach (var d in devices)
             {
-                var e = slotEntries[i % slotEntries.Count];
-                SetOwnColors(devices[i], e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
+                var e = slotEntries[groups.IndexOf(d.GroupId) % slotEntries.Count];
+                SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
             }
         }
         foreach (var e in pal.Entries.Where(x => x.Target.StartsWith("group:")))

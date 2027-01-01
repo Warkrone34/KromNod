@@ -198,11 +198,21 @@ public sealed class BleStripProvider : ILightingProvider
         if (Interlocked.CompareExchange(ref conn.Connecting, 1, 0) != 0)
             return conn.Connected;
 
+        // Çalışan bağlantı yeniden açılmaz: ikinci GATT oturumu "meşgul" döner ve sağlam şeridi de düşürürdü.
+        if (conn.Connected && conn.WriteChar != null)
+        {
+            Interlocked.Exchange(ref conn.Connecting, 0);
+            return true;
+        }
+
         conn.Address = btAddr;
         conn.LastAttemptUtc = DateTime.UtcNow;
 
         try
         {
+            // Kopmuş bağlantının eski GATT tutamacı bırakılmadan servis yeniden açılamaz.
+            CleanupConn(conn);
+
             // Magic Lantern / MELK strips advertise a random (non-public) BLE address and are not cached by Windows after a cold boot until heard by a watcher.
             BluetoothLEDevice? bleDev = null;
             if (_addrTypes.TryGetValue(btAddr, out var knownType))
@@ -271,7 +281,6 @@ public sealed class BleStripProvider : ILightingProvider
                 return false;
             }
 
-            CleanupConn(conn);
             conn.Device = bleDev;
             conn.Session = session;
             conn.Service = targetSvc;
@@ -288,7 +297,8 @@ public sealed class BleStripProvider : ILightingProvider
 
             bleDev.ConnectionStatusChanged += (d, _) =>
             {
-                if (d.ConnectionStatus == BluetoothConnectionStatus.Disconnected)
+                // Yerine yenisi açılmış eski nesnenin geç gelen kopma olayı yeni bağlantıyı düşürmesin.
+                if (d.ConnectionStatus == BluetoothConnectionStatus.Disconnected && ReferenceEquals(conn.Device, bleDev))
                 {
                     conn.Connected = false;
                     device.Connected = false;

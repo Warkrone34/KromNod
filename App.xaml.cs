@@ -9,6 +9,7 @@ namespace KromNod;
 public partial class App : System.Windows.Application
 {
     private const string MutexName = @"Global\KromNod_SingleInstance";
+    public const string ElevatedRestartArg = "--elevated-restart";
     private Mutex? _mutex;
     private EventWaitHandle? _showEvt;
     private CancellationTokenSource? _cts;
@@ -30,6 +31,11 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         _mutex = new Mutex(true, MutexName, out bool created);
+        if (!created && e.Args.Contains(ElevatedRestartArg))
+        {
+            // Yönetici olarak yeniden açılırken eski kopyanın kapanması beklenir.
+            try { created = _mutex.WaitOne(8000); } catch (AbandonedMutexException) { created = true; }
+        }
         if (!created)
         {
             try { using var ev = EventWaitHandle.OpenExisting(MutexName + "_Show"); ev.Set(); } catch { }
@@ -44,6 +50,7 @@ public partial class App : System.Windows.Application
         bool minimized = e.Args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
 
         _settings = new SettingsStoreService();
+        if (!minimized && !e.Args.Contains(ElevatedRestartArg) && TryRestartElevatedForMsi(_settings)) return;
         DiagLog.Write($"Start elevated={SettingsStoreService.IsProcessElevated()} minimized={minimized} devices={_settings.State.Devices.Count}");
         _settings.EnsureElevatedAutostartIfApplicable();
         _ble = new BleStripProvider();
@@ -65,6 +72,29 @@ public partial class App : System.Windows.Application
 
         // Automatic non-conflicting PC lighting & BLE discovery on startup
         _ = Task.Run(() => AutoDetectAndConnectAsync(pcInfo));
+    }
+
+    /// <summary>
+    /// MSI ışıkları yönetici izni olmadan denetlenemez. Kayıtlı bir MSI cihazı varsa izin açılışta istenir;
+    /// kullanıcı reddederse uygulama MSI olmadan açılır.
+    /// </summary>
+    private bool TryRestartElevatedForMsi(SettingsStoreService settings)
+    {
+        if (SettingsStoreService.IsProcessElevated() || Environment.ProcessPath is not { } exe) return false;
+        if (!settings.State.Devices.Any(d => d.Enabled && d.Protocol == "msi")) return false;
+        if (!System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "MysticLight_SDK_x64.dll"))) return false;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, ElevatedRestartArg) { UseShellExecute = true, Verb = "runas" });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            DiagLog.Write("Elevation declined: MSI lights stay disconnected");
+            return false;
+        }
+        _mutex?.ReleaseMutex();
+        Shutdown();
+        return true;
     }
 
     public async Task AutoDetectAndConnectAsync(DetectedPcLightingInfo pcInfo)

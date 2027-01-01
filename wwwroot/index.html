@@ -70,7 +70,7 @@
         <div class="clock-card">
           <div class="clock-head">
             <span data-i18n="syncEngineLabel">ANA SAAT</span>
-            <span class="badge-live" id="clock-badge">22 Hz</span>
+            <span class="badge-live" id="clock-badge">30 Hz</span>
           </div>
           <div class="clock-row">
             <span class="dot ok"></span>
@@ -283,6 +283,19 @@
               <input type="range" id="rng-spread" min="0" max="100" value="0" />
             </div>
           </div>
+        </div>
+
+        <div class="surface" id="screen-card" hidden>
+          <div class="card-head"><h2 data-i18n="screenTitle">Ekran Uyumu Ayarları</h2></div>
+          <div class="screen-grid">
+            <label class="screen-field">
+              <span data-i18n="screenSource">İzlenecek ekran</span>
+              <select id="sel-screen"></select>
+            </label>
+            <div id="screen-zones" class="screen-zones"></div>
+          </div>
+          <div class="info-note" id="screen-protected" data-i18n="screenProtected" style="margin-bottom:10px" hidden></div>
+          <div class="info-note" data-i18n="screenNote"></div>
         </div>
 
         <div class="surface">

@@ -68,7 +68,7 @@ KromNod içinde **Cihazlar** sekmesine geçin ve kullandığınız donanıma gö
 Tescilli MSI DLL dosyası bu depoda yer almaz. Resmi SDK kullanmak isterseniz:
 1. Resmi **`MysticLight_SDK_x64.dll`** dosyasını MSI geliştirici sayfasından indirin.
 2. `KromNod.exe` ile aynı klasöre kopyalayın.
-3. MSI Center / `LEDKeeper2` ile konuşabilmesi için **Görünüm & Ayarlar → Yönetici Olarak Yeniden Başlat** seçeneğini kullanın. *(MSI Center servislerini kapatmaz, çakışmadan çalışır.)*
+3. MSI Center / `LEDKeeper2` ile konuşabilmesi için **Görünüm & Ayarlar → Yönetici Olarak Yeniden Başlat** seçeneğini kullanın. *(MSI Center servislerini kapatmaz, çakışmadan çalışır.)* MSI cihazı kaydedildikten sonra KromNod bu izni her açılışta kendisi ister.
 
 ---
 
@@ -142,7 +142,7 @@ Open the **Devices** tab inside KromNod:
 - **Govee LAN:** Enable **LAN Control** in the Govee mobile app, then click **Scan Govee LAN**.
 - **USB Serial / Adalight:** Select `USB · Adalight (COM)` and enter your COM port and LED count.
 - **Razer Chroma REST:** Ensure Synapse Chroma is running, then click **Connect Razer**.
-- **Optional MSI Mystic Light SDK:** Place the official user-supplied `MysticLight_SDK_x64.dll` next to `KromNod.exe` and restart KromNod as Administrator.
+- **Optional MSI Mystic Light SDK:** Place the official user-supplied `MysticLight_SDK_x64.dll` next to `KromNod.exe` and restart KromNod as Administrator. Once the MSI device is saved, KromNod asks for this permission at every launch.
 
 ---
 

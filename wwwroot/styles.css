@@ -409,6 +409,12 @@ html[data-theme="light"] .pal-band { border-color: rgba(0,0,0,0.12); }
   margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);
 }
 
+#screen-card[hidden] { display: none; }
+.screen-grid { display: grid; gap: 14px; margin-bottom: 14px; }
+.screen-zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.screen-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-secondary); }
+.screen-field > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .effect-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
 .ef-card {
   background: var(--bg-inner); border: 1px solid var(--border); border-radius: 10px;

@@ -74,6 +74,7 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     private CallbackDelegate? _notifyDelegate;
     private bool _sdkInitialized;
     private bool _directStyleApplied;
+    private bool? _lastColorOk;
     private bool _paused;
     private bool _disposed;
     private DateTime _lastWriteUtc = DateTime.MinValue;
@@ -327,6 +328,11 @@ public sealed class MsiMysticLightProvider : ILightingProvider
             if (!_pending.TryRemove(key, out var p)) continue;
             bool ok = false;
             try { ok = ApplyColor(key, p.R, p.G, p.B); } catch { }
+            if (_lastColorOk != ok)
+            {
+                _lastColorOk = ok;
+                DiagLog.Write($"MSI color {key} -> {p.R},{p.G},{p.B}: {(ok ? "ok" : "FAILED")}");
+            }
             p.Tcs.TrySetResult(ok);
         }
     }
