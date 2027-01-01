@@ -28,6 +28,7 @@ public sealed class SyncEngineService : IDisposable
         public bool PendingForce;
         public int PendingDelayMs;
         public bool Smooth;
+        public bool WasPowered, NeedPowerOn;
         public bool HasPending;
         public int LastSentR = -1, LastSentG = -1, LastSentB = -1;
         public long LastSendTickMs;
@@ -96,9 +97,8 @@ public sealed class SyncEngineService : IDisposable
         _settings.State.GlobalState.Power = false;
         foreach (var d in _settings.State.Devices)
         {
+            // Donanım "kapan" komutu yollanmaz: şerit sonradan gelen renkleri yok sayıyordu. Siyah renk yeterli.
             d.State.Power = false;
-            var prov = FindProvider(d.Protocol);
-            if (prov != null && d.Enabled) _ = prov.SendPowerAsync(d, false);
         }
         _settings.Save();
         ForceSyncNow();
@@ -318,6 +318,17 @@ public sealed class SyncEngineService : IDisposable
                     if (delta < threshold) continue;
                 }
 
+                bool powerOn;
+                lock (mb.Lock) { powerOn = mb.NeedPowerOn; mb.NeedPowerOn = false; }
+                if (powerOn)
+                {
+                    bool on = false;
+                    try { on = await prov.SendPowerAsync(dev, true).WaitAsync(TimeSpan.FromMilliseconds(1000), ct); } catch { }
+                    DiagLog.Write($"Power on {dev.Name}: {(on ? "ok" : "FAILED")}");
+                    if (!on) lock (mb.Lock) mb.NeedPowerOn = true;
+                    try { await Task.Delay(60, ct); } catch { break; }
+                }
+
                 long tStart = _clock.ElapsedMilliseconds;
                 bool ok = false;
                 try { ok = await prov.SendColorAsync(dev, r, g, b, force).WaitAsync(TimeSpan.FromMilliseconds(600), ct); }
@@ -450,6 +461,9 @@ public sealed class SyncEngineService : IDisposable
                 // strips that power up late / lose state, so nothing stays on a stale color after boot.
                 bool reconnected = connected && !mb.WasConnected;
                 mb.WasConnected = connected;
+                // Kumandadan, telefondan ya da eski sürümden kapatılmış şerit yalnızca renkle açılmaz.
+                if (st.Power && connected && (reconnected || !mb.WasPowered) && HasPowerSwitch(dev.Protocol)) mb.NeedPowerOn = true;
+                mb.WasPowered = st.Power;
                 bool refreshDue = connected && (_clock.ElapsedMilliseconds - mb.LastSendTickMs) > RefreshIntervalMs(dev.Protocol);
                 bool mustSend = force || reconnected || refreshDue;
 
@@ -477,6 +491,8 @@ public sealed class SyncEngineService : IDisposable
 
     private ILightingProvider? FindProvider(string protocol) =>
         _providers.FirstOrDefault(p => p.HandlesProtocol(protocol));
+
+    private static bool HasPowerSwitch(string protocol) => IsBle(protocol) || protocol is "wled" or "govee_lan";
 
     private static long RefreshIntervalMs(string protocol) => protocol == "msi" ? 3000 : 5000;
 
@@ -547,20 +563,11 @@ public sealed class SyncEngineService : IDisposable
         var (r, g, b) = alreadyLinear ? color : ScreenColorAnalyzer.SrgbToLed(color.R, color.G, color.B);
         double bright = Math.Clamp(brightness, 0, 100) / 100.0;
         // Çok düşük PWM'de 8 bit adımlar göze basamaklı görünür; ekran efektinde alt uç biraz yukarı alınır.
+        // Diğer efektlerde taban, üç kanala birden uygulanır: kısık ışıkta ton kaymaz (kehribar zeytin yeşiline dönmez).
         if (alreadyLinear) bright = Math.Pow(bright, 0.75);
+        else if (bright > 0) bright = 0.06 + 0.94 * bright;
 
-        // Preserve hue ratio at low brightness on cheap RGB strips (avoid crushing minor channels to 0)
-        double sr = r * bright;
-        double sg = g * bright;
-        double sb = b * bright;
-        if (bright > 0.02 && bright < 0.45 && !alreadyLinear)
-        {
-            if (r > 15 && sr < 6) sr = 6;
-            if (g > 15 && sg < 6) sg = 6;
-            if (b > 15 && sb < 6) sb = 6;
-        }
-
-        return (sr, sg, sb);
+        return (r * bright, g * bright, b * bright);
     }
 
     private static (double, double, double) EvalFire(double ph)

@@ -53,6 +53,9 @@ KromNod is a lightweight Windows desktop application (`.NET 10`, WPF + WebView2)
 - **24 Built-In Software Effects**
   Static, Breathing, Rainbow Wave, Spectrum Cycle, Tri Palette, Dual Fade, Fireplace, Aurora, Sunset, Ocean, Comet, Twinkle, Heartbeat, Lava Flow, Pastel Flow, Cyber Pulse, Storm, Cinema Dim, Daylight (`2700 K–6500 K`), Strobe, Alert Beacon, **Thermal** (maps live CPU/GPU temperature to color), **Audio Pulse** (WASAPI system audio loopback RMS level), and **Screen Ambient** (follows the picture on the screen you select, like a TV backlight: ~30 Hz DXGI Desktop Duplication with GPU downscaling, dominant-color detection, black-bar removal, smooth time-based transitions, and an optional screen edge per device; frames stay in memory on this PC; DRM-protected video is hidden by Windows, so the lights pulse your chosen colors with the system sound instead).
 
+- **25 Ready-Made Colors & 14 Palettes**
+  Named colors (amber, terracotta, turquoise, burgundy and more) and palettes are converted for LED output, so the hue stays the same even at low brightness. Save your own colors and palettes next to them.
+
 - **Read-Only Hardware Monitor (No Fan Control / No Overclocking)**
   - **Strict Read-Only Guarantee:** KromNod contains **no** fan-speed control, fan-curve editing, overclocking, voltage tuning, or power-limit adjustment code.
   - **No Bundled Kernel Drivers:** Does not include `WinRing0` or `LibreHardwareMonitorLib`.
@@ -82,7 +85,7 @@ Requires [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows x64:
 ```powershell
 # Builds self-contained win-x64 binary, Portable ZIP, SHA256SUMS.txt,
 # and KromNod-Setup.exe if Inno Setup 6 (ISCC.exe) is installed
-.\installer\build-release.ps1 -Version 1.1.0
+.\installer\build-release.ps1 -Version 1.1.1
 ```
 
 #### Optional MSI Mystic Light SDK Setup
@@ -140,6 +143,9 @@ KromNod includes no analytics, telemetry, ads, cloud sync, or user accounts. All
 - **24 Yerleşik Yazılım Efekti**
   Sabit Renk, Nefes, Gökkuşağı Dalga, Spektrum Döngü, Üçlü Palet, Çift Geçiş, Şömine, Kuzey Işıkları, Gün Batımı, Okyanus, Kuyruklu Yıldız, Yıldız Parıltı, Nabız, Lav Akışı, Pastel Akış, Yeşil Nabız, Fırtına, Gece Sinema, Gün Işığı (`2700 K–6500 K`), Flaş/Strobe, Acil Çakar, **Sıcaklık Reaktif** (anlık CPU/GPU °C değerine göre renk), **Müzik Nabzı** (WASAPI sistem sesi geri döngüsü RMS seviyesi) ve **Ekran Uyumu** (seçtiğiniz ekrandaki görüntüyü TV arkası ışık gibi izler: ekran kartında küçültülen ~30 Hz DXGI Desktop Duplication, baskın renk seçimi, siyah bantları ayıklama, yumuşak geçiş ve cihaz başına isteğe bağlı ekran kenarı; kareler yalnızca bu bilgisayarın belleğinde işlenir; DRM korumalı görüntüyü Windows gizlediği için o sırada seçtiğiniz renkler sistem sesiyle dalgalanır).
 
+- **25 Hazır Renk ve 14 Palet**
+  Kehribar, terakota, turkuaz, bordo gibi adlandırılmış renkler ve paletler LED çıkışına göre dönüştürülür; ton kısık ışıkta da aynı kalır. Kendi renk ve paletlerinizi de kaydedebilirsiniz.
+
 - **Salt Okunur Sistem İzleme (Fan Kontrolü Yok / Overclock Yok)**
   - **Kesin Salt Okunur Garantisi:** KromNod içinde fan hızı değiştirme, fan eğrisi düzenleme, overclock (hız aşırtma), voltaj veya güç limiti değiştirme kodu **kesinlikle bulunmaz**.
   - **Çekirdek Sürücüsü İçermez:** `WinRing0` veya `LibreHardwareMonitorLib` kullanılmaz.
@@ -169,7 +175,7 @@ Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download) gerek
 ```powershell
 # Self-contained win-x64, Portable ZIP, SHA256SUMS.txt ve
 # Inno Setup 6 (ISCC.exe) kuruluysa KromNod-Setup.exe üretir
-.\installer\build-release.ps1 -Version 1.1.0
+.\installer\build-release.ps1 -Version 1.1.1
 ```
 
 #### İsteğe Bağlı MSI Mystic Light SDK Kurulumu

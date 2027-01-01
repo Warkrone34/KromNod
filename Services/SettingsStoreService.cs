@@ -57,18 +57,38 @@ public sealed class SettingsStoreService
         s.SavedColors ??= new();
         s.Presets ??= new();
 
+        // Renk listesi bir kez yenilenir; kullanıcının sonradan sildiği hazır renk geri gelmez.
+        bool addNew = s.ColorSetVersion < 2;
+        s.ColorSetVersion = 2;
+        if (addNew) FixNamedColors(s);
+
         var calibratedColors = new (string Id, string Name, string Hex)[]
         {
-            ("c-amber", "Kehribar", "#E07B10"),
-            ("c-terra", "Terakota", "#C85A3A"),
-            ("c-rose", "Gül Kurusu", "#B06270"),
-            ("c-sage", "Adaçayı", "#7D9B76"),
+            ("c-red", "Kırmızı", "#FF0000"),
+            ("c-orange", "Turuncu", "#FF7A00"),
+            ("c-amber", "Kehribar", "#FFBF00"),
+            ("c-yellow", "Sarı", "#FFE600"),
+            ("c-lime", "Limon Yeşili", "#A6FF00"),
+            ("c-green", "Yeşil", "#00FF00"),
+            ("c-emerald", "Zümrüt", "#50C878"),
+            ("c-mint", "Nane", "#5CFFB0"),
+            ("c-cyan", "Turkuaz", "#40E0D0"),
+            ("c-aqua", "Camgöbeği", "#00FFFF"),
+            ("c-sky", "Gök Mavisi", "#38A8FF"),
+            ("c-blue", "Mavi", "#0000FF"),
+            ("c-navy", "Lacivert", "#000080"),
+            ("c-purple", "Mor", "#8000FF"),
+            ("c-lilac", "Lila", "#C8A2FF"),
+            ("c-magenta", "Macenta", "#FF00FF"),
+            ("c-pink", "Pembe", "#FF4FA3"),
+            ("c-rose", "Gül Kurusu", "#C0737A"),
+            ("c-bordo", "Bordo", "#800020"),
+            ("c-terra", "Terakota", "#E2725B"),
+            ("c-coral", "Mercan", "#FF7F50"),
+            ("c-sage", "Adaçayı", "#9CAF88"),
             ("c-cash", "Kaşmir", "#CBB59B"),
-            ("c-cyan", "Turkuaz", "#1FA8B8"),
-            ("c-sky", "Gök Mavisi", "#4A90E2"),
             ("c-warm", "Sıcak Beyaz", "#FFD9A8"),
-            ("c-bordo", "Bordo", "#8B1E3F"),
-            ("c-emerald", "Zümrüt", "#189A68")
+            ("c-white", "Beyaz", "#FFFFFF")
         };
 
         if (s.SavedColors.Count == 0)
@@ -87,7 +107,7 @@ public sealed class SettingsStoreService
                     existing.Name = name;
                     existing.Hex = hex;
                 }
-                else if (id is "c-bordo" or "c-emerald" && s.SavedColors.All(c => c.Id != id))
+                else if (addNew)
                 {
                     s.SavedColors.Add(new SavedColorItem { Id = id, Name = name, Hex = hex, Source = "preset" });
                 }
@@ -98,12 +118,12 @@ public sealed class SettingsStoreService
         {
             s.Presets.AddRange(new[]
             {
-                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#E07B10", SecondaryHex = "#C85A3A", TertiaryHex = "#CBB59B", Brightness = 90, Speed = 38, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-amber-flow", Name = "Kehribar Akış", Effect = "tri_palette", PrimaryHex = "#FFBF00", SecondaryHex = "#E2725B", TertiaryHex = "#CBB59B", Brightness = 90, Speed = 38, WaveSpread = 0 },
                 new ScenePreset { Id = "pre-aurora", Name = "Kuzey Işıkları", Effect = "aurora", PrimaryHex = "#7D9B76", SecondaryHex = "#1FA8B8", TertiaryHex = "#4A90E2", Brightness = 92, Speed = 42, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#D94E16", SecondaryHex = "#E07B10", TertiaryHex = "#7A1C08", Brightness = 95, Speed = 55, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-cinema", Name = "Gece Sinema", Effect = "cinema", PrimaryHex = "#E07B10", SecondaryHex = "#4D260A", TertiaryHex = "#CBB59B", Brightness = 35, Speed = 25, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-thermal", Name = "Sıcaklık Takip", Effect = "thermal", PrimaryHex = "#189A68", SecondaryHex = "#E07B10", TertiaryHex = "#C85A3A", Brightness = 95, Speed = 50, WaveSpread = 0 },
-                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#E07B10", SecondaryHex = "#1FA8B8", TertiaryHex = "#B06270", Brightness = 100, Speed = 70, WaveSpread = 0 }
+                new ScenePreset { Id = "pre-fire", Name = "Şömine", Effect = "fire", PrimaryHex = "#D94E16", SecondaryHex = "#FFBF00", TertiaryHex = "#7A1C08", Brightness = 95, Speed = 55, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-cinema", Name = "Gece Sinema", Effect = "cinema", PrimaryHex = "#FFBF00", SecondaryHex = "#4D260A", TertiaryHex = "#CBB59B", Brightness = 35, Speed = 25, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-thermal", Name = "Sıcaklık Takip", Effect = "thermal", PrimaryHex = "#189A68", SecondaryHex = "#FFBF00", TertiaryHex = "#E2725B", Brightness = 95, Speed = 50, WaveSpread = 0 },
+                new ScenePreset { Id = "pre-audio", Name = "Müzik Nabzı", Effect = "audio_pulse", PrimaryHex = "#FFBF00", SecondaryHex = "#1FA8B8", TertiaryHex = "#B06270", Brightness = 100, Speed = 70, WaveSpread = 0 }
             });
         }
 
@@ -132,12 +152,20 @@ public sealed class SettingsStoreService
 
         var curatedPalettes = new[]
         {
-            MakePal("pal-amber", "Kehribar & Kömür", "#E07B10", "#C85A3A", "#FFD9A8", "#B56A1E"),
-            MakePal("pal-rose", "Gül Kurusu & Kaşmir", "#B06270", "#CBB59B", "#8B4A58", "#D4B8A8"),
-            MakePal("pal-terra", "Sonbahar Terakota", "#C85A3A", "#E07B10", "#8F3A26", "#CBB59B"),
-            MakePal("pal-sage", "Adaçayı & Krem", "#7D9B76", "#CBB59B", "#52704D", "#FFD9A8"),
-            MakePal("pal-sea", "Kuzey Denizi", "#1FA8B8", "#4A90E2", "#189A68", "#7FB4E8"),
-            MakePal("pal-bordo", "Gece Bordo", "#8B1E3F", "#B06270", "#E07B10", "#5C142B")
+            MakePal("pal-amber", "Kehribar & Kömür", "#FFBF00", "#FF7A00", "#FFD9A8", "#B35900"),
+            MakePal("pal-rose", "Gül Kurusu & Kaşmir", "#C0737A", "#CBB59B", "#8B4A58", "#E8C4B8"),
+            MakePal("pal-terra", "Sonbahar Terakota", "#E2725B", "#FFBF00", "#A33B20", "#CBB59B"),
+            MakePal("pal-sage", "Adaçayı & Krem", "#9CAF88", "#FFD9A8", "#52704D", "#CBB59B"),
+            MakePal("pal-sea", "Kuzey Denizi", "#40E0D0", "#38A8FF", "#50C878", "#0050B3"),
+            MakePal("pal-bordo", "Gece Bordo", "#800020", "#C0737A", "#FFBF00", "#5C142B"),
+            MakePal("pal-dusk", "Gün Batımı", "#FF5A1F", "#FF4FA3", "#FFBF00", "#8000FF"),
+            MakePal("pal-deep", "Derin Okyanus", "#0000FF", "#00FFFF", "#000080", "#40E0D0"),
+            MakePal("pal-pine", "Çam Ormanı", "#00A84F", "#A6FF00", "#50C878", "#FFBF00"),
+            MakePal("pal-arctic", "Buzul", "#00FFFF", "#FFFFFF", "#38A8FF", "#C8E8FF"),
+            MakePal("pal-ember", "Ateş & Köz", "#FF0000", "#FF7A00", "#FFBF00", "#800020"),
+            MakePal("pal-blossom", "Kiraz Çiçeği", "#FF4FA3", "#FFFFFF", "#C8A2FF", "#C0737A"),
+            MakePal("pal-neon", "Neon Gece", "#FF00FF", "#00FFFF", "#A6FF00", "#FF7A00"),
+            MakePal("pal-mix", "Gökkuşağı", "#FF0000", "#0000FF", "#00FF00", "#FFE600")
         };
 
         if (s.Palettes.Count == 0)
@@ -154,12 +182,32 @@ public sealed class SettingsStoreService
             }
             // Also migrate legacy pal-ocean/pal-sunset/pal-forest/pal-ice if still untouched presets
             s.Palettes.RemoveAll(p => p.Source == "preset" && p.Id is "pal-ocean" or "pal-sunset" or "pal-forest" or "pal-ice");
-            foreach (var cp in curatedPalettes)
+            foreach (var cp in addNew ? curatedPalettes : [])
                 if (s.Palettes.All(p => p.Id != cp.Id))
                     s.Palettes.Add(cp);
         }
 
         s.AutostartEnabled = IsAutostartRegistered();
+    }
+
+    /// <summary>Eski sürümde yanlış tanımlanan kehribar ve terakotayı, seçili oldukları yerlerde de düzeltir.</summary>
+    private static void FixNamedColors(AppState s)
+    {
+        static string Fix(string hex) => hex?.ToUpperInvariant() switch { "#E07B10" => "#FFBF00", "#C85A3A" => "#E2725B", _ => hex! };
+        static void FixParams(LightingParams p)
+        {
+            p.PrimaryHex = Fix(p.PrimaryHex); p.SecondaryHex = Fix(p.SecondaryHex); p.TertiaryHex = Fix(p.TertiaryHex);
+        }
+        FixParams(s.GlobalState);
+        foreach (var d in s.Devices)
+        {
+            if (d.State != null) FixParams(d.State);
+            d.OwnPrimaryHex = Fix(d.OwnPrimaryHex); d.OwnSecondaryHex = Fix(d.OwnSecondaryHex); d.OwnTertiaryHex = Fix(d.OwnTertiaryHex);
+        }
+        foreach (var p in s.Presets.Where(p => p.Id.StartsWith("pre-")))
+        {
+            p.PrimaryHex = Fix(p.PrimaryHex); p.SecondaryHex = Fix(p.SecondaryHex); p.TertiaryHex = Fix(p.TertiaryHex);
+        }
     }
 
     public static string DefaultGroupFor(string protocol) =>

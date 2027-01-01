@@ -143,6 +143,7 @@ public sealed class AppState
     public bool SyncAll { get; set; } = true;
     public bool AutoSync { get; set; } = true;
     public string ScreenMonitor { get; set; } = "";      // Ekran Uyumu kaynağı (\\.\DISPLAYn); boş = ana ekran
+    public int ColorSetVersion { get; set; }
     public string ActivePresetId { get; set; } = "pre-amber-flow";
     public LightingParams GlobalState { get; set; } = new();
     public ProviderEndpoints Endpoints { get; set; } = new();

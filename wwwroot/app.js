@@ -478,7 +478,7 @@ function renderPalettesView(devs) {
   if (pbOpen) {
     const rows = document.getElementById("pb-rows");
     rows.innerHTML = "";
-    const swatches = (serverData.appState.savedColors || []).slice(0, 10);
+    const swatches = serverData.appState.savedColors || [];
     if (devs.length === 0) {
       rows.innerHTML = `<div class="empty">${t("noDevices")}</div>`;
     } else {
@@ -1111,41 +1111,64 @@ if (previewMode) {
       syncAll: true,
       autoSync: true,
       activePresetId: "pre-amber-flow",
-      globalState: { power: true, effect: new URLSearchParams(location.search).get("effect") || "static", primaryHex: "#E07B10", secondaryHex: "#C85A3A", tertiaryHex: "#CBB59B", brightness: 92, speed: 46, waveSpread: 35, kelvin: 4200 },
+      globalState: { power: true, effect: new URLSearchParams(location.search).get("effect") || "static", primaryHex: "#FFBF00", secondaryHex: "#E2725B", tertiaryHex: "#CBB59B", brightness: 92, speed: 46, waveSpread: 35, kelvin: 4200 },
       groups: [{ id: "g-outer", name: "" }, { id: "g-inner", name: "" }],
       devices: [
         { id: "d1", groupId: "g-inner", name: "CPU Fan", protocol: "openrgb", address: "0:0", ledCount: 16, enabled: true, connected: true, zoneOrder: 0, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#B06270", liveHex: "#B06270" },
-        { id: "d2", groupId: "g-inner", name: "Kasa Fanları", protocol: "openrgb", address: "0:1", ledCount: 24, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#C85A3A", liveHex: "#C85A3A" },
-        { id: "d3", groupId: "g-outer", name: "Masa Şerit Sol", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" },
-        { id: "d4", groupId: "g-outer", name: "Masa Şerit Sağ", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#E07B10", liveHex: "#E07B10" }
+        { id: "d2", groupId: "g-inner", name: "Kasa Fanları", protocol: "openrgb", address: "0:1", ledCount: 24, enabled: true, connected: true, zoneOrder: 1, latencyOffsetMs: 0, calR: 1, calG: 1, calB: 1, useOwnColors: true, ownPrimaryHex: "#E2725B", liveHex: "#E2725B" },
+        { id: "d3", groupId: "g-outer", name: "Masa Şerit Sol", protocol: "ble_melk", address: "00:00:00:00:01:A1", ledCount: 60, enabled: true, connected: true, zoneOrder: 2, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#FFBF00", liveHex: "#FFBF00" },
+        { id: "d4", groupId: "g-outer", name: "Masa Şerit Sağ", protocol: "ble_melk", address: "00:00:00:00:01:B2", ledCount: 60, enabled: true, connected: true, zoneOrder: 3, latencyOffsetMs: 35, calR: 1, calG: 0.96, calB: 0.88, useOwnColors: true, ownPrimaryHex: "#FFBF00", liveHex: "#FFBF00" }
       ],
       savedColors: [
-        { id: "c-amber", name: "Kehribar", hex: "#E07B10", source: "preset" },
-        { id: "c-terra", name: "Terakota", hex: "#C85A3A", source: "preset" },
-        { id: "c-rose", name: "Gül Kurusu", hex: "#B06270", source: "preset" },
-        { id: "c-sage", name: "Adaçayı", hex: "#7D9B76", source: "preset" },
+        { id: "c-red", name: "Kırmızı", hex: "#FF0000", source: "preset" },
+        { id: "c-orange", name: "Turuncu", hex: "#FF7A00", source: "preset" },
+        { id: "c-amber", name: "Kehribar", hex: "#FFBF00", source: "preset" },
+        { id: "c-yellow", name: "Sarı", hex: "#FFE600", source: "preset" },
+        { id: "c-lime", name: "Limon Yeşili", hex: "#A6FF00", source: "preset" },
+        { id: "c-green", name: "Yeşil", hex: "#00FF00", source: "preset" },
+        { id: "c-emerald", name: "Zümrüt", hex: "#50C878", source: "preset" },
+        { id: "c-mint", name: "Nane", hex: "#5CFFB0", source: "preset" },
+        { id: "c-cyan", name: "Turkuaz", hex: "#40E0D0", source: "preset" },
+        { id: "c-aqua", name: "Camgöbeği", hex: "#00FFFF", source: "preset" },
+        { id: "c-sky", name: "Gök Mavisi", hex: "#38A8FF", source: "preset" },
+        { id: "c-blue", name: "Mavi", hex: "#0000FF", source: "preset" },
+        { id: "c-navy", name: "Lacivert", hex: "#000080", source: "preset" },
+        { id: "c-purple", name: "Mor", hex: "#8000FF", source: "preset" },
+        { id: "c-lilac", name: "Lila", hex: "#C8A2FF", source: "preset" },
+        { id: "c-magenta", name: "Macenta", hex: "#FF00FF", source: "preset" },
+        { id: "c-pink", name: "Pembe", hex: "#FF4FA3", source: "preset" },
+        { id: "c-rose", name: "Gül Kurusu", hex: "#C0737A", source: "preset" },
+        { id: "c-bordo", name: "Bordo", hex: "#800020", source: "preset" },
+        { id: "c-terra", name: "Terakota", hex: "#E2725B", source: "preset" },
+        { id: "c-coral", name: "Mercan", hex: "#FF7F50", source: "preset" },
+        { id: "c-sage", name: "Adaçayı", hex: "#9CAF88", source: "preset" },
         { id: "c-cash", name: "Kaşmir", hex: "#CBB59B", source: "preset" },
-        { id: "c-cyan", name: "Turkuaz", hex: "#1FA8B8", source: "preset" },
-        { id: "c-sky", name: "Gök Mavisi", hex: "#4A90E2", source: "preset" },
         { id: "c-warm", name: "Sıcak Beyaz", hex: "#FFD9A8", source: "preset" },
-        { id: "c-bordo", name: "Bordo", hex: "#8B1E3F", source: "preset" },
-        { id: "c-emerald", name: "Zümrüt", hex: "#189A68", source: "preset" }
+        { id: "c-white", name: "Beyaz", hex: "#FFFFFF", source: "preset" }
       ],
       palettes: [
-        { id: "pal-amber", name: "Kehribar & Kömür", source: "preset", entries: [{ target: "slot:0", primaryHex: "#E07B10" }, { target: "slot:1", primaryHex: "#C85A3A" }, { target: "slot:2", primaryHex: "#FFD9A8" }, { target: "slot:3", primaryHex: "#B56A1E" }] },
-        { id: "pal-rose", name: "Gül Kurusu & Kaşmir", source: "preset", entries: [{ target: "slot:0", primaryHex: "#B06270" }, { target: "slot:1", primaryHex: "#CBB59B" }, { target: "slot:2", primaryHex: "#8B4A58" }, { target: "slot:3", primaryHex: "#D4B8A8" }] },
-        { id: "pal-terra", name: "Sonbahar Terakota", source: "preset", entries: [{ target: "slot:0", primaryHex: "#C85A3A" }, { target: "slot:1", primaryHex: "#E07B10" }, { target: "slot:2", primaryHex: "#8F3A26" }, { target: "slot:3", primaryHex: "#CBB59B" }] },
-        { id: "pal-sage", name: "Adaçayı & Krem", source: "preset", entries: [{ target: "slot:0", primaryHex: "#7D9B76" }, { target: "slot:1", primaryHex: "#CBB59B" }, { target: "slot:2", primaryHex: "#52704D" }, { target: "slot:3", primaryHex: "#FFD9A8" }] },
-        { id: "pal-sea", name: "Kuzey Denizi", source: "preset", entries: [{ target: "slot:0", primaryHex: "#1FA8B8" }, { target: "slot:1", primaryHex: "#4A90E2" }, { target: "slot:2", primaryHex: "#189A68" }, { target: "slot:3", primaryHex: "#7FB4E8" }] },
-        { id: "pal-bordo", name: "Gece Bordo", source: "preset", entries: [{ target: "slot:0", primaryHex: "#8B1E3F" }, { target: "slot:1", primaryHex: "#B06270" }, { target: "slot:2", primaryHex: "#E07B10" }, { target: "slot:3", primaryHex: "#5C142B" }] }
+        { id: "pal-amber", name: "Kehribar & Kömür", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FFBF00" }, { target: "slot:1", primaryHex: "#FF7A00" }, { target: "slot:2", primaryHex: "#FFD9A8" }, { target: "slot:3", primaryHex: "#B35900" }] },
+        { id: "pal-rose", name: "Gül Kurusu & Kaşmir", source: "preset", entries: [{ target: "slot:0", primaryHex: "#C0737A" }, { target: "slot:1", primaryHex: "#CBB59B" }, { target: "slot:2", primaryHex: "#8B4A58" }, { target: "slot:3", primaryHex: "#E8C4B8" }] },
+        { id: "pal-terra", name: "Sonbahar Terakota", source: "preset", entries: [{ target: "slot:0", primaryHex: "#E2725B" }, { target: "slot:1", primaryHex: "#FFBF00" }, { target: "slot:2", primaryHex: "#A33B20" }, { target: "slot:3", primaryHex: "#CBB59B" }] },
+        { id: "pal-sage", name: "Adaçayı & Krem", source: "preset", entries: [{ target: "slot:0", primaryHex: "#9CAF88" }, { target: "slot:1", primaryHex: "#FFD9A8" }, { target: "slot:2", primaryHex: "#52704D" }, { target: "slot:3", primaryHex: "#CBB59B" }] },
+        { id: "pal-sea", name: "Kuzey Denizi", source: "preset", entries: [{ target: "slot:0", primaryHex: "#40E0D0" }, { target: "slot:1", primaryHex: "#38A8FF" }, { target: "slot:2", primaryHex: "#50C878" }, { target: "slot:3", primaryHex: "#0050B3" }] },
+        { id: "pal-bordo", name: "Gece Bordo", source: "preset", entries: [{ target: "slot:0", primaryHex: "#800020" }, { target: "slot:1", primaryHex: "#C0737A" }, { target: "slot:2", primaryHex: "#FFBF00" }, { target: "slot:3", primaryHex: "#5C142B" }] },
+        { id: "pal-dusk", name: "Gün Batımı", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FF5A1F" }, { target: "slot:1", primaryHex: "#FF4FA3" }, { target: "slot:2", primaryHex: "#FFBF00" }, { target: "slot:3", primaryHex: "#8000FF" }] },
+        { id: "pal-deep", name: "Derin Okyanus", source: "preset", entries: [{ target: "slot:0", primaryHex: "#0000FF" }, { target: "slot:1", primaryHex: "#00FFFF" }, { target: "slot:2", primaryHex: "#000080" }, { target: "slot:3", primaryHex: "#40E0D0" }] },
+        { id: "pal-pine", name: "Çam Ormanı", source: "preset", entries: [{ target: "slot:0", primaryHex: "#00A84F" }, { target: "slot:1", primaryHex: "#A6FF00" }, { target: "slot:2", primaryHex: "#50C878" }, { target: "slot:3", primaryHex: "#FFBF00" }] },
+        { id: "pal-arctic", name: "Buzul", source: "preset", entries: [{ target: "slot:0", primaryHex: "#00FFFF" }, { target: "slot:1", primaryHex: "#FFFFFF" }, { target: "slot:2", primaryHex: "#38A8FF" }, { target: "slot:3", primaryHex: "#C8E8FF" }] },
+        { id: "pal-ember", name: "Ateş & Köz", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FF0000" }, { target: "slot:1", primaryHex: "#FF7A00" }, { target: "slot:2", primaryHex: "#FFBF00" }, { target: "slot:3", primaryHex: "#800020" }] },
+        { id: "pal-blossom", name: "Kiraz Çiçeği", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FF4FA3" }, { target: "slot:1", primaryHex: "#FFFFFF" }, { target: "slot:2", primaryHex: "#C8A2FF" }, { target: "slot:3", primaryHex: "#C0737A" }] },
+        { id: "pal-neon", name: "Neon Gece", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FF00FF" }, { target: "slot:1", primaryHex: "#00FFFF" }, { target: "slot:2", primaryHex: "#A6FF00" }, { target: "slot:3", primaryHex: "#FF7A00" }] },
+        { id: "pal-mix", name: "Gökkuşağı", source: "preset", entries: [{ target: "slot:0", primaryHex: "#FF0000" }, { target: "slot:1", primaryHex: "#0000FF" }, { target: "slot:2", primaryHex: "#00FF00" }, { target: "slot:3", primaryHex: "#FFE600" }] }
       ],
       presets: [
-        { id: "pre-amber-flow", name: "Kehribar Akış", effect: "tri_palette", primaryHex: "#E07B10", secondaryHex: "#C85A3A", tertiaryHex: "#CBB59B", brightness: 92 },
+        { id: "pre-amber-flow", name: "Kehribar Akış", effect: "tri_palette", primaryHex: "#FFBF00", secondaryHex: "#E2725B", tertiaryHex: "#CBB59B", brightness: 92 },
         { id: "pre-aurora", name: "Kuzey Işıkları", effect: "aurora", primaryHex: "#7D9B76", secondaryHex: "#1FA8B8", tertiaryHex: "#4A90E2", brightness: 90 },
-        { id: "pre-fire", name: "Şömine", effect: "fire", primaryHex: "#D94E16", secondaryHex: "#E07B10", tertiaryHex: "#7A1C08", brightness: 95 },
-        { id: "pre-cinema", name: "Gece Sinema", effect: "cinema", primaryHex: "#E07B10", secondaryHex: "#4D260A", tertiaryHex: "#CBB59B", brightness: 35 },
-        { id: "pre-thermal", name: "Sıcaklık Takip", effect: "thermal", primaryHex: "#189A68", secondaryHex: "#E07B10", tertiaryHex: "#C85A3A", brightness: 95 },
-        { id: "pre-audio", name: "Müzik Nabzı", effect: "audio_pulse", primaryHex: "#E07B10", secondaryHex: "#1FA8B8", tertiaryHex: "#B06270", brightness: 100 }
+        { id: "pre-fire", name: "Şömine", effect: "fire", primaryHex: "#D94E16", secondaryHex: "#FFBF00", tertiaryHex: "#7A1C08", brightness: 95 },
+        { id: "pre-cinema", name: "Gece Sinema", effect: "cinema", primaryHex: "#FFBF00", secondaryHex: "#4D260A", tertiaryHex: "#CBB59B", brightness: 35 },
+        { id: "pre-thermal", name: "Sıcaklık Takip", effect: "thermal", primaryHex: "#189A68", secondaryHex: "#FFBF00", tertiaryHex: "#E2725B", brightness: 95 },
+        { id: "pre-audio", name: "Müzik Nabzı", effect: "audio_pulse", primaryHex: "#FFBF00", secondaryHex: "#1FA8B8", tertiaryHex: "#B06270", brightness: 100 }
       ]
     }
   };

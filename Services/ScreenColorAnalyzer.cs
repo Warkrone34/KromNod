@@ -13,7 +13,7 @@ public sealed class ScreenColorAnalyzer
     private const double EdgeShare = 0.33;
     private const double MaxBarShare = 0.25;
     private const int BarThreshold = 16;
-    // RGB LED'in "beyazı" maviye kaçar; nötr sahne nötr görünsün diye ekran efektinde dengelenir.
+    // RGB LED'in "beyazı" maviye kaçar; beyaz ve karışık tonlar doğru görünsün diye dengelenir.
     private const double WhiteR = 1.0, WhiteG = 0.85, WhiteB = 0.65;
 
     private static readonly double[] ToLinear = BuildLinearLut();
@@ -50,8 +50,9 @@ public sealed class ScreenColorAnalyzer
     {
         double max = Math.Max(r, Math.Max(g, b));
         if (max <= 0) return (0, 0, 0);
-        double k = max / Linear(max);
-        return (Linear(r) * k, Linear(g) * k, Linear(b) * k);
+        double lr = Linear(r) * WhiteR, lg = Linear(g) * WhiteG, lb = Linear(b) * WhiteB;
+        double k = max / Math.Max(lr, Math.Max(lg, lb));
+        return (lr * k, lg * k, lb * k);
     }
 
     public static double LedToSrgb(double v)
