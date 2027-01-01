@@ -82,7 +82,7 @@ Requires [.NET 10 SDK](https://dotnet.microsoft.com/download) on Windows x64:
 ```powershell
 # Builds self-contained win-x64 binary, Portable ZIP, SHA256SUMS.txt,
 # and KromNod-Setup.exe if Inno Setup 6 (ISCC.exe) is installed
-.\installer\build-release.ps1 -Version 1.0.1
+.\installer\build-release.ps1 -Version 1.1.0
 ```
 
 #### Optional MSI Mystic Light SDK Setup
@@ -169,7 +169,7 @@ Windows x64 üzerinde [.NET 10 SDK](https://dotnet.microsoft.com/download) gerek
 ```powershell
 # Self-contained win-x64, Portable ZIP, SHA256SUMS.txt ve
 # Inno Setup 6 (ISCC.exe) kuruluysa KromNod-Setup.exe üretir
-.\installer\build-release.ps1 -Version 1.0.1
+.\installer\build-release.ps1 -Version 1.1.0
 ```
 
 #### İsteğe Bağlı MSI Mystic Light SDK Kurulumu

@@ -26,7 +26,7 @@ KromNod **self-contained** paketlendiği için bilgisayarınızda .NET Desktop R
 - **Ek bilgi** → **Yine de çalıştır** seçeneğine tıklayın.
 - İndirdiğiniz dosyanın doğruluğunu `SHA256SUMS.txt` ile kontrol edebilirsiniz:
   ```powershell
-  Get-FileHash .\KromNod-Setup-1.0.0.exe -Algorithm SHA256
+  Get-FileHash .\KromNod-Setup-1.1.0.exe -Algorithm SHA256
   ```
 
 ### Kaldırma
@@ -125,7 +125,7 @@ KromNod is published as a **self-contained Windows x64** package — no separate
 ### Windows SmartScreen Notice
 Because indie non-commercial releases are unsigned, Windows may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. You can verify file integrity with `SHA256SUMS.txt`:
 ```powershell
-Get-FileHash .\KromNod-Setup-1.0.0.exe -Algorithm SHA256
+Get-FileHash .\KromNod-Setup-1.1.0.exe -Algorithm SHA256
 ```
 
 ### Uninstall
