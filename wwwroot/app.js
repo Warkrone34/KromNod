@@ -537,7 +537,9 @@ function renderPalettesView(devs) {
     const card = document.createElement("div");
     card.className = "palette-card";
     const entries = p.entries || [];
-    const bandsHtml = entries.map((e, i) => {
+    // Hazır palette yalnızca ışıklara gerçekten uygulanacak renkler gösterilir.
+    const shown = entries.filter(e => !e.target.startsWith("slot:") || !groupIds.length || +e.target.slice(5) < groupIds.length);
+    const bandsHtml = shown.map((e, i) => {
       let lbl = `#${i + 1}`;
       if (e.target.startsWith("device:")) {
         const dv = devs.find(x => x.id === e.target.slice(7));
@@ -962,7 +964,7 @@ document.querySelectorAll(".ctab").forEach(btn => {
     let ang = Math.atan2(dy, dx) * (180 / Math.PI);
     if (ang < 0) ang += 360;
     const sat = Math.max(0, Math.min(1, dist / (cx - 1)));
-    const [r, g, b] = hsvToRgb(ang, sat, Math.max(0.15, wheelVal));
+    const [r, g, b] = hsvToRgb(ang, sat, 1); // koyuluk parlaklık ayarından gelir; koyu bir renkten sonra tekerlek soluk kalmasın
     applyColorToSelection(rgbToHex(r, g, b), false);
   }
   cv.addEventListener("pointerdown", e => { dragging = true; cv.setPointerCapture(e.pointerId); pickAt(e); });
@@ -1123,26 +1125,21 @@ if (previewMode) {
         { id: "c-red", name: "Kırmızı", hex: "#FF0000", source: "preset" },
         { id: "c-orange", name: "Turuncu", hex: "#FF7A00", source: "preset" },
         { id: "c-amber", name: "Kehribar", hex: "#FFBF00", source: "preset" },
-        { id: "c-yellow", name: "Sarı", hex: "#FFE600", source: "preset" },
+        { id: "c-yellow", name: "Sarı", hex: "#FFF200", source: "preset" },
         { id: "c-lime", name: "Limon Yeşili", hex: "#A6FF00", source: "preset" },
         { id: "c-green", name: "Yeşil", hex: "#00FF00", source: "preset" },
         { id: "c-emerald", name: "Zümrüt", hex: "#50C878", source: "preset" },
-        { id: "c-mint", name: "Nane", hex: "#5CFFB0", source: "preset" },
         { id: "c-cyan", name: "Turkuaz", hex: "#40E0D0", source: "preset" },
-        { id: "c-aqua", name: "Camgöbeği", hex: "#00FFFF", source: "preset" },
         { id: "c-sky", name: "Gök Mavisi", hex: "#38A8FF", source: "preset" },
         { id: "c-blue", name: "Mavi", hex: "#0000FF", source: "preset" },
-        { id: "c-navy", name: "Lacivert", hex: "#000080", source: "preset" },
-        { id: "c-purple", name: "Mor", hex: "#8000FF", source: "preset" },
+        { id: "c-purple", name: "Mor", hex: "#A000FF", source: "preset" },
         { id: "c-lilac", name: "Lila", hex: "#C8A2FF", source: "preset" },
         { id: "c-magenta", name: "Macenta", hex: "#FF00FF", source: "preset" },
         { id: "c-pink", name: "Pembe", hex: "#FF4FA3", source: "preset" },
         { id: "c-rose", name: "Gül Kurusu", hex: "#C0737A", source: "preset" },
         { id: "c-bordo", name: "Bordo", hex: "#800020", source: "preset" },
         { id: "c-terra", name: "Terakota", hex: "#E2725B", source: "preset" },
-        { id: "c-coral", name: "Mercan", hex: "#FF7F50", source: "preset" },
         { id: "c-sage", name: "Adaçayı", hex: "#9CAF88", source: "preset" },
-        { id: "c-cash", name: "Kaşmir", hex: "#CBB59B", source: "preset" },
         { id: "c-warm", name: "Sıcak Beyaz", hex: "#FFD9A8", source: "preset" },
         { id: "c-white", name: "Beyaz", hex: "#FFFFFF", source: "preset" }
       ],

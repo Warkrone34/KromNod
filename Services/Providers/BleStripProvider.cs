@@ -47,6 +47,13 @@ public sealed class BleStripProvider : ILightingProvider
         public GattDeviceService? Service;
         public GattCharacteristic? WriteChar;
         public bool WriteNoResp;
+        public IDisposable? FastLink;
+        // Yanıtsız yazma yalnızca Windows'un sırasına girer. Sıranın arkasına konan okuma, şeridin gerçekte
+        // ne kadar geride olduğunu gösterir.
+        public Task<bool>? Probe;
+        public long ProbeStartMs;
+        public int ProbeCount;
+        public long ProbeTotalMs, ProbeMaxMs, DroppedFrames;
         public bool Connected;
         public int Connecting;
         public DateTime LastAttemptUtc = DateTime.MinValue;
@@ -286,13 +293,21 @@ public sealed class BleStripProvider : ILightingProvider
             conn.Service = targetSvc;
             conn.WriteChar = targetChar;
             conn.WriteNoResp = targetChar.CharacteristicProperties.HasFlag(GattCharacteristicProperties.WriteWithoutResponse);
+            conn.Probe = null;
+            conn.ProbeCount = 0;
+            conn.ProbeTotalMs = conn.ProbeMaxMs = conn.DroppedFrames = 0;
+            // Windows 11: hızlı bağlantı istenmezse şerit ~70 ms'de bir renk alabiliyor ve kuyruk saniyelerce birikiyor.
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+            {
+                try { conn.FastLink = bleDev.RequestPreferredConnectionParameters(BluetoothLEPreferredConnectionParameters.ThroughputOptimized); } catch { }
+            }
             conn.Connected = true;
             device.Connected = true;
             device.StatusNote = conn.WriteNoResp ? "Connected (Fast)" : "Connected"; DiagLog.Write($"BLE {device.Name}: connected");
 
             // Normalize hardware brightness to 100% on connect so mixed MELK/ELK strips match,
             // then notify SyncEngine so the last saved color/effect is pushed immediately.
-            _ = SendBrightnessAsync(device, 100);
+            if (device.Protocol == "ble_elk") _ = SendBrightnessAsync(device, 100); // MELK kısmasını SyncEngine yönetir
             DeviceConnected?.Invoke(device);
 
             bleDev.ConnectionStatusChanged += (d, _) =>
@@ -335,6 +350,8 @@ public sealed class BleStripProvider : ILightingProvider
 
     private static void CleanupConn(Conn conn)
     {
+        try { conn.FastLink?.Dispose(); } catch { }
+        conn.FastLink = null;
         try { conn.Service?.Dispose(); } catch { }
         try { conn.Session?.Dispose(); } catch { }
         try { conn.Device?.Dispose(); } catch { }
@@ -416,7 +433,43 @@ public sealed class BleStripProvider : ILightingProvider
             "ble_govee" => BuildGoveeColorPacket(rr, gg, bb),
             _ => new byte[] { 0x7E, 0x07, 0x05, 0x03, rr, gg, bb, 0x00, 0xEF }
         };
-        return SendPacketAsync(device, cmd);
+        return SendColorPacketAsync(device, cmd);
+    }
+
+    /// <summary>Şerit geride kaldıysa eski kareyi sıraya eklemez; SyncEngine bir sonraki karede en güncel rengi yollar.</summary>
+    private async Task<bool> SendColorPacketAsync(UniversalLightDevice device, byte[] packet)
+    {
+        if (!_conns.TryGetValue(device.Id, out var conn) || conn.Probe is not { IsCompleted: false })
+        {
+            bool ok = await SendPacketAsync(device, packet);
+            if (ok && conn is { WriteNoResp: true, WriteChar: { } ch } && ch.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read)
+                && Environment.TickCount64 - conn.ProbeStartMs > 400)
+            {
+                conn.ProbeStartMs = Environment.TickCount64;
+                conn.Probe = ProbeAsync(device, conn, ch);
+            }
+            return ok;
+        }
+
+        long waiting = Environment.TickCount64 - conn.ProbeStartMs;
+        if (waiting is > 140 and < 2500)
+        {
+            conn.DroppedFrames++;
+            return false;
+        }
+        return await SendPacketAsync(device, packet);
+    }
+
+    private static async Task<bool> ProbeAsync(UniversalLightDevice device, Conn conn, GattCharacteristic ch)
+    {
+        long start = conn.ProbeStartMs;
+        try { await ch.ReadValueAsync(BluetoothCacheMode.Uncached); } catch { return false; }
+        long ms = Environment.TickCount64 - start;
+        conn.ProbeTotalMs += ms;
+        conn.ProbeMaxMs = Math.Max(conn.ProbeMaxMs, ms);
+        if (++conn.ProbeCount is 20 or 500)
+            DiagLog.Write($"BLE {device.Name}: real delay average {conn.ProbeTotalMs / conn.ProbeCount} ms, max {conn.ProbeMaxMs} ms, skipped frames {conn.DroppedFrames}");
+        return true;
     }
 
     public Task<bool> SendPowerAsync(UniversalLightDevice device, bool on)

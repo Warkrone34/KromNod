@@ -48,6 +48,15 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         [MarshalAs(UnmanagedType.BStr)] string type, int index, [MarshalAs(UnmanagedType.BStr)] string style);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetLedBright([MarshalAs(UnmanagedType.BStr)] string type, int index, out int level);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_GetLedMaxBright([MarshalAs(UnmanagedType.BStr)] string type, int index, out int level);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int MLAPI_SetLedBright([MarshalAs(UnmanagedType.BStr)] string type, int index, int level);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     private static extern int MLAPI_GetLedName(
         [MarshalAs(UnmanagedType.BStr)] string type,
         [MarshalAs(UnmanagedType.SafeArray, SafeArraySubType = VarEnum.VT_BSTR)] out string[] ledNames);
@@ -74,7 +83,14 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     private CallbackDelegate? _notifyDelegate;
     private bool _sdkInitialized;
     private bool _directStyleApplied;
+    private volatile bool _wantFullBright;
+    private bool? _fullBrightApplied;
     private bool? _lastColorOk;
+    // Kullanıcının MSI Center'daki kademesi; bilgisayar KromNod açıkken kapanırsa da geri yüklenebilsin diye diskte durur.
+    private static readonly string UserBrightFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KromNod", "msi-brightness.txt");
+    private long _sendMs;
+    private int _sendCount;
     private bool _paused;
     private bool _disposed;
     private DateTime _lastWriteUtc = DateTime.MinValue;
@@ -185,6 +201,8 @@ public sealed class MsiMysticLightProvider : ILightingProvider
         {
             await Task.Delay(3500);
             _paused = false;
+            _directStyleApplied = false; // MSI Center stili değiştirmiş olabilir
+            _fullBrightApplied = null;
             if (_sdkInitialized) StatusMessage = $"Connected ({_zones.Count} zones)";
             Changed?.Invoke();
         });
@@ -194,6 +212,8 @@ public sealed class MsiMysticLightProvider : ILightingProvider
     {
         _zones.Clear();
         _ledNameMap.Clear();
+        _directStyleApplied = false;
+        _fullBrightApplied = null;
         if (!_sdkInitialized) return;
         if (MLAPI_GetDeviceInfo(out var types, out var counts) != MLAPI_OK || types == null) { DiagLog.Write("MSI GetDeviceInfo failed"); return; }
         DiagLog.Write($"MSI device types=[{string.Join(",", types)}] counts=[{string.Join(",", counts ?? Array.Empty<string>())}]");
@@ -317,17 +337,26 @@ public sealed class MsiMysticLightProvider : ILightingProvider
                         s.Equals("Static", StringComparison.OrdinalIgnoreCase));
                 if (preferred != null)
                 {
-                    try { MLAPI_SetLedStyle(z.Type, z.Index, preferred); } catch { }
+                    try { DiagLog.Write($"MSI style {z.Type}#{z.Index} -> {preferred} rc={MLAPI_SetLedStyle(z.Type, z.Index, preferred)}"); } catch { }
                 }
             }
-            _directStyleApplied = true;
+            _directStyleApplied = _zones.Count > 0; // bölgeler henüz okunmadıysa sonraki karede yeniden denenir
+        }
+
+        if (_zones.Count > 0 && _fullBrightApplied != _wantFullBright)
+        {
+            _fullBrightApplied = _wantFullBright;
+            try { ApplyBrightLevel(_wantFullBright); } catch (Exception ex) { DiagLog.Write($"MSI brightness failed: {ex.GetType().Name}"); }
         }
 
         foreach (var key in _pending.Keys.ToArray())
         {
             if (!_pending.TryRemove(key, out var p)) continue;
             bool ok = false;
+            long t0 = Environment.TickCount64;
             try { ok = ApplyColor(key, p.R, p.G, p.B); } catch { }
+            _sendMs += Environment.TickCount64 - t0;
+            if (++_sendCount == 200) DiagLog.Write($"MSI color call average {_sendMs / 200.0:F1} ms");
             if (_lastColorOk != ok)
             {
                 _lastColorOk = ok;
@@ -335,6 +364,44 @@ public sealed class MsiMysticLightProvider : ILightingProvider
             }
             p.Tcs.TrySetResult(ok);
         }
+    }
+
+    /// <summary>
+    /// MSI rengi kendi 1-5 kademesiyle bir kez daha kısar; 1/5'te geçişler basamaklı görünür.
+    /// 100 = hareketli efekt (kademe sonuna açılır), altı = kullanıcının kademesi. Bir sonraki renkten hemen önce uygulanır.
+    /// </summary>
+    public Task<bool> SendBrightnessAsync(UniversalLightDevice device, int percent)
+    {
+        _wantFullBright = percent >= 100;
+        return Task.FromResult(true);
+    }
+
+    private void ApplyBrightLevel(bool full)
+    {
+        var saved = File.Exists(UserBrightFile)
+            ? File.ReadAllLines(UserBrightFile).Select(l => l.Split('=')).Where(p => p.Length == 2 && int.TryParse(p[1], out _))
+                .GroupBy(p => p[0]).ToDictionary(g => g.Key, g => int.Parse(g.First()[1]))
+            : null;
+        if (full && saved == null)
+        {
+            saved = new Dictionary<string, int>();
+            foreach (var z in _zones)
+                if (MLAPI_GetLedBright(z.Type, z.Index, out int now) == MLAPI_OK) saved[$"{z.Type}#{z.Index}"] = now;
+            Directory.CreateDirectory(Path.GetDirectoryName(UserBrightFile)!);
+            File.WriteAllLines(UserBrightFile, saved.Select(kv => $"{kv.Key}={kv.Value}"));
+        }
+        if (saved == null) return; // hiç değiştirilmedi
+
+        bool allOk = true;
+        foreach (var z in _zones)
+        {
+            if (!saved.TryGetValue($"{z.Type}#{z.Index}", out int level)) continue;
+            if (full && MLAPI_GetLedMaxBright(z.Type, z.Index, out int max) == MLAPI_OK) level = max;
+            int rc = MLAPI_SetLedBright(z.Type, z.Index, level);
+            allOk &= rc == MLAPI_OK;
+            DiagLog.Write($"MSI brightness {z.Type}#{z.Index} -> {level} rc={rc}");
+        }
+        if (!full && allOk) File.Delete(UserBrightFile);
     }
 
     private void CompleteAllPending(bool result)
@@ -402,7 +469,7 @@ public sealed class MsiMysticLightProvider : ILightingProvider
             CompleteAllPending(false);
             if (_sdkInitialized)
             {
-                RunOnSta(() => { try { MLAPI_Release(); } catch { } _sdkInitialized = false; }, 1500);
+                RunOnSta(() => { try { ApplyBrightLevel(false); } catch { } try { MLAPI_Release(); } catch { } _sdkInitialized = false; }, 1500);
             }
         }
         catch { }

@@ -59,34 +59,39 @@ public sealed class SettingsStoreService
 
         // Renk listesi bir kez yenilenir; kullanıcının sonradan sildiği hazır renk geri gelmez.
         bool addNew = s.ColorSetVersion < 2;
-        s.ColorSetVersion = 2;
         if (addNew) FixNamedColors(s);
+        if (s.ColorSetVersion < 3)
+        {
+            // LED'de birbirinden ayırt edilemeyen hazır renkler kaldırılır; fanlarla şeritler aynı fazdan başlar.
+            s.SavedColors.RemoveAll(c => c.Source == "preset" && c.Id is "c-mint" or "c-aqua" or "c-navy" or "c-coral" or "c-cash");
+            s.GlobalState.WaveSpread = 0;
+            foreach (var d in s.Devices) d.State.WaveSpread = 0;
+        }
+        s.ColorSetVersion = 3;
+        // Bölgeleri bilinen anakartta toplu cihaz da kalmışsa aynı fana iki ayrı renk gider.
+        if (s.Devices.Any(d => d.Protocol == "msi" && d.Address != "sdk"))
+            s.Devices.RemoveAll(d => d.Protocol == "msi" && d.Address == "sdk");
 
         var calibratedColors = new (string Id, string Name, string Hex)[]
         {
             ("c-red", "Kırmızı", "#FF0000"),
             ("c-orange", "Turuncu", "#FF7A00"),
             ("c-amber", "Kehribar", "#FFBF00"),
-            ("c-yellow", "Sarı", "#FFE600"),
+            ("c-yellow", "Sarı", "#FFF200"),
             ("c-lime", "Limon Yeşili", "#A6FF00"),
             ("c-green", "Yeşil", "#00FF00"),
             ("c-emerald", "Zümrüt", "#50C878"),
-            ("c-mint", "Nane", "#5CFFB0"),
             ("c-cyan", "Turkuaz", "#40E0D0"),
-            ("c-aqua", "Camgöbeği", "#00FFFF"),
             ("c-sky", "Gök Mavisi", "#38A8FF"),
             ("c-blue", "Mavi", "#0000FF"),
-            ("c-navy", "Lacivert", "#000080"),
-            ("c-purple", "Mor", "#8000FF"),
+            ("c-purple", "Mor", "#A000FF"),
             ("c-lilac", "Lila", "#C8A2FF"),
             ("c-magenta", "Macenta", "#FF00FF"),
             ("c-pink", "Pembe", "#FF4FA3"),
             ("c-rose", "Gül Kurusu", "#C0737A"),
             ("c-bordo", "Bordo", "#800020"),
             ("c-terra", "Terakota", "#E2725B"),
-            ("c-coral", "Mercan", "#FF7F50"),
             ("c-sage", "Adaçayı", "#9CAF88"),
-            ("c-cash", "Kaşmir", "#CBB59B"),
             ("c-warm", "Sıcak Beyaz", "#FFD9A8"),
             ("c-white", "Beyaz", "#FFFFFF")
         };

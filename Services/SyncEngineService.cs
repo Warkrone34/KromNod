@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using KromNod.Models;
@@ -8,7 +9,7 @@ namespace KromNod.Services;
 
 /// <summary>
 /// High-precision Auto-Sync RGB engine with per-device Latest-Wins mailbox dispatch:
-///   - Single monotonic Stopwatch master clock (~30 Hz evaluation)
+///   - Single monotonic Stopwatch master clock (~60 Hz evaluation)
 ///   - Automatic real-time per-device send latency measurement (EMA)
 ///   - Predictive phase lead-time in animated effects (BLE receives future frame by measured latency)
 ///   - Micro-delay alignment on instant static/color changes so fast wired/MSI and slower BLE snap together
@@ -25,9 +26,9 @@ public sealed class SyncEngineService : IDisposable
         public UniversalLightDevice? Device;
         public ILightingProvider? Provider;
         public int PendingR, PendingG, PendingB;
+        public int PendingDim = 100, SentDim = -1;
         public bool PendingForce;
         public int PendingDelayMs;
-        public bool Smooth;
         public bool WasPowered, NeedPowerOn;
         public bool HasPending;
         public int LastSentR = -1, LastSentG = -1, LastSentB = -1;
@@ -51,6 +52,8 @@ public sealed class SyncEngineService : IDisposable
     private bool _audioActive;
     private readonly object _audioLock = new();
     private bool _wasProtected;
+    private uint _frameNo;
+    private double _smoothTempC = double.NaN, _lastTempSec;
 
     public bool ScreenProtected => _screen.ProtectedContent;
 
@@ -74,11 +77,12 @@ public sealed class SyncEngineService : IDisposable
         _settings = settings;
         _providers = providers;
         _monitor = monitor;
+        UsePreciseClock();
         _tickTimer = new System.Threading.Timer(_ =>
         {
             // Cihaz listesi arayüzden değişirken numaralandırma bozulabilir; o kare atlanır, uygulama çökmez.
             try { Tick(false); } catch (InvalidOperationException) { }
-        }, null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(33));
+        }, null, TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(15));
         UpdateAudioState();
     }
 
@@ -258,7 +262,7 @@ public sealed class SyncEngineService : IDisposable
             {
                 UniversalLightDevice? dev;
                 ILightingProvider? prov;
-                int r, g, b, delayMs;
+                int r, g, b, delayMs, dim;
                 bool force;
 
                 lock (mb.Lock)
@@ -269,6 +273,7 @@ public sealed class SyncEngineService : IDisposable
                     r = mb.PendingR;
                     g = mb.PendingG;
                     b = mb.PendingB;
+                    dim = mb.PendingDim;
                     force = mb.PendingForce;
                     delayMs = mb.PendingDelayMs;
                     mb.PendingForce = false;
@@ -286,8 +291,8 @@ public sealed class SyncEngineService : IDisposable
                 // Respect per-transport pacing to prevent BLE adapter buffer bloat
                 int activeBleCount = _settings.State.Devices.Count(d => d.Enabled && IsBle(d.Protocol));
                 int minIntervalMs = IsBle(dev.Protocol)
-                    ? (activeBleCount >= 2 ? 75 : 55)
-                    : (dev.Protocol == "msi" ? 50 : 35);
+                    ? (activeBleCount > 3 ? 75 : 50)
+                    : (dev.Protocol == "msi" ? 33 : 35);
 
                 long elapsedSinceLast = _clock.ElapsedMilliseconds - mb.LastSendTickMs;
                 if (!force && (IsBle(dev.Protocol) || elapsedSinceLast < minIntervalMs))
@@ -302,7 +307,7 @@ public sealed class SyncEngineService : IDisposable
                     {
                         if (mb.HasPending)
                         {
-                            r = mb.PendingR; g = mb.PendingG; b = mb.PendingB;
+                            r = mb.PendingR; g = mb.PendingG; b = mb.PendingB; dim = mb.PendingDim;
                             force = force || mb.PendingForce;
                             mb.PendingForce = false;
                             mb.HasPending = false;
@@ -310,13 +315,8 @@ public sealed class SyncEngineService : IDisposable
                     }
                 }
 
-                // Delta check: skip imperceptible 1-2 step RGB jitter on BLE during continuous animations
-                int delta = Math.Abs(r - mb.LastSentR) + Math.Abs(g - mb.LastSentG) + Math.Abs(b - mb.LastSentB);
-                if (!force && mb.LastSentR >= 0)
-                {
-                    int threshold = mb.Smooth ? 2 : IsBle(dev.Protocol) ? 6 : 2; // yavaş ekran geçişleri basamaklanmasın
-                    if (delta < threshold) continue;
-                }
+                // Yalnızca birebir aynı renk atlanır; küçük adımları yutmak yavaş geçişleri basamaklandırıyordu.
+                if (!force && dim == mb.SentDim && r == mb.LastSentR && g == mb.LastSentG && b == mb.LastSentB) continue;
 
                 bool powerOn;
                 lock (mb.Lock) { powerOn = mb.NeedPowerOn; mb.NeedPowerOn = false; }
@@ -327,15 +327,27 @@ public sealed class SyncEngineService : IDisposable
                     DiagLog.Write($"Power on {dev.Name}: {(on ? "ok" : "FAILED")}");
                     if (!on) lock (mb.Lock) mb.NeedPowerOn = true;
                     try { await Task.Delay(60, ct); } catch { break; }
+                    mb.SentDim = -1;
+                }
+                // Kısma açılırken önce yeni renk gider; yoksa eski renk bir an tam parlak görünür.
+                bool dimAfterColor = mb.SentDim >= 0 && dim > mb.SentDim;
+                if (dim != mb.SentDim && !dimAfterColor)
+                {
+                    try { if (await prov.SendBrightnessAsync(dev, dim).WaitAsync(TimeSpan.FromMilliseconds(600), ct)) mb.SentDim = dim; } catch { }
                 }
 
                 long tStart = _clock.ElapsedMilliseconds;
                 bool ok = false;
                 try { ok = await prov.SendColorAsync(dev, r, g, b, force).WaitAsync(TimeSpan.FromMilliseconds(600), ct); }
                 catch { ok = false; }
+                if (ok && dimAfterColor)
+                {
+                    try { if (await prov.SendBrightnessAsync(dev, dim).WaitAsync(TimeSpan.FromMilliseconds(600), ct)) mb.SentDim = dim; } catch { }
+                }
                 long tookMs = Math.Clamp(_clock.ElapsedMilliseconds - tStart, 2, 250);
 
-                mb.LastSendTickMs = _clock.ElapsedMilliseconds;
+                // Aralık gönderimin başından sayılır; MSI çağrısı ~25 ms sürdüğünden sondan saymak fanları saniyede 13 renge düşürüyordu.
+                mb.LastSendTickMs = tStart;
                 if (ok)
                 {
                     mb.LastSentR = r; mb.LastSentG = g; mb.LastSentB = b;
@@ -366,7 +378,7 @@ public sealed class SyncEngineService : IDisposable
         if (devices.Count == 0) return;
 
         double masterSec = _clock.Elapsed.TotalSeconds;
-        double maxTemp = Math.Max(_monitor.Latest.CpuTempC ?? 42, _monitor.Latest.GpuTempC ?? 42);
+        double maxTemp = SmoothTemp(Math.Max(_monitor.Latest.CpuTempC ?? 42, _monitor.Latest.GpuTempC ?? 42), masterSec);
         bool autoSync = _settings.State.AutoSync;
 
         // Determine slowest connected device latency for instant-change alignment
@@ -424,7 +436,12 @@ public sealed class SyncEngineService : IDisposable
             }
 
             var color = EvaluateEffect(st, evalSec, phaseOffset, maxTemp, screenRgb ?? default);
-            var rawRgb = ToLed(color, st.Brightness, isScreen);
+            // MELK şeritte kısmanın çoğu cihaza bırakılır; renk 17 yerine ~170 kademeyle gider.
+            bool animated = !isScreen && st.Effect is not ("static" or "daylight" or "thermal");
+            int dim = dev.Protocol == "ble_melk" && !animated ? Math.Clamp((int)Math.Ceiling(LedLevel(st.Brightness, isScreen) * 100), 10, 100) : 100;
+            (double R, double G, double B) rawRgb = Scale(ToLed(color, st.Brightness, isScreen, animated), 100.0 / dim);
+            // MSI'ın kendi parlaklık kademesi yalnız hareketli efektte sonuna açılır; diğerlerinde kullanıcının ayarı kalır.
+            if (dev.Protocol == "msi" && !animated) dim = 10;
             int r = Math.Clamp((int)Math.Round(rawRgb.R * Math.Clamp(dev.CalR, 0.2, 1.5)), 0, 255);
             int g = Math.Clamp((int)Math.Round(rawRgb.G * Math.Clamp(dev.CalG, 0.2, 1.5)), 0, 255);
             int b = Math.Clamp((int)Math.Round(rawRgb.B * Math.Clamp(dev.CalB, 0.2, 1.5)), 0, 255);
@@ -467,14 +484,14 @@ public sealed class SyncEngineService : IDisposable
                 bool refreshDue = connected && (_clock.ElapsedMilliseconds - mb.LastSendTickMs) > RefreshIntervalMs(dev.Protocol);
                 bool mustSend = force || reconnected || refreshDue;
 
-                if (mustSend || mb.PendingR != r || mb.PendingG != g || mb.PendingB != b || mb.LastSentR != r || mb.LastSentG != g || mb.LastSentB != b)
+                if (mustSend || mb.PendingR != r || mb.PendingG != g || mb.PendingB != b || mb.PendingDim != dim || mb.LastSentR != r || mb.LastSentG != g || mb.LastSentB != b)
                 {
                     mb.PendingR = r;
                     mb.PendingG = g;
                     mb.PendingB = b;
+                    mb.PendingDim = dim;
                     mb.PendingForce = mb.PendingForce || mustSend;
                     mb.PendingDelayMs = isScreen ? 0 : instantAlignDelay;
-                    mb.Smooth = isScreen;
                     mb.HasPending = true;
                     shouldSignal = true;
                 }
@@ -486,11 +503,21 @@ public sealed class SyncEngineService : IDisposable
             }
         }
 
-        FramePublished?.Invoke(frames);
+        // Arayüz önizlemesi için saniyede ~30 kare yeter.
+        if (force || (_frameNo++ & 1) == 0) FramePublished?.Invoke(frames);
     }
 
     private ILightingProvider? FindProvider(string protocol) =>
         _providers.FirstOrDefault(p => p.HandlesProtocol(protocol));
+
+    /// <summary>Sensör saniyede bir basamaklı okunur; Sıcaklık efektinin rengi yavaşça kaysın.</summary>
+    private double SmoothTemp(double target, double nowSec)
+    {
+        double dt = nowSec - _lastTempSec;
+        _lastTempSec = nowSec;
+        _smoothTempC = double.IsNaN(_smoothTempC) ? target : _smoothTempC + (target - _smoothTempC) * (1 - Math.Exp(-Math.Max(0, dt) / 2.0));
+        return _smoothTempC;
+    }
 
     private static bool HasPowerSwitch(string protocol) => IsBle(protocol) || protocol is "wled" or "govee_lan";
 
@@ -522,7 +549,7 @@ public sealed class SyncEngineService : IDisposable
         return st.Effect switch
         {
             "static" => (c1.R, c1.G, c1.B),
-            "breathing" => Scale((c1.R, c1.G, c1.B), 0.10 + 0.90 * (0.5 + 0.5 * Math.Sin(ph * 1.6))),
+            "breathing" => Scale((c1.R, c1.G, c1.B), Fade(0.5 + 0.5 * Math.Sin(ph * 1.6))),
             "rainbow_wave" => Hsv((ph * 55.0 + pos * 180.0) % 360.0, 1.0, 1.0),
             "rainbow_cycle" => Hsv((t * 36.0) % 360.0, 0.95, 1.0),
             "fire" => EvalFire(ph),
@@ -558,17 +585,56 @@ public sealed class SyncEngineService : IDisposable
         };
     }
 
-    public static (double R, double G, double B) ToLed((double R, double G, double B) color, int brightness, bool alreadyLinear)
+    public static (double R, double G, double B) ToLed((double R, double G, double B) color, int brightness, bool alreadyLinear, bool animated = false)
     {
         var (r, g, b) = alreadyLinear ? color : ScreenColorAnalyzer.SrgbToLed(color.R, color.G, color.B);
+        double bright = LedLevel(brightness, alreadyLinear, animated);
+        return (r * bright, g * bright, b * bright);
+    }
+
+    /// <summary>
+    /// Gerçek şeritlerde gözle denendi: hareketli geçiş %34'te pürüzsüz, %20 ve altında kademeli
+    /// (8 bit LED'in kademe sayısı yetmiyor). Bu yüzden hareketli efektlerin tabanı yüksektir.
+    /// </summary>
+    private const double AnimatedFloor = 0.34;
+
+    private static double LedLevel(int brightness, bool alreadyLinear, bool animated = false)
+    {
         double bright = Math.Clamp(brightness, 0, 100) / 100.0;
         // Çok düşük PWM'de 8 bit adımlar göze basamaklı görünür; ekran efektinde alt uç biraz yukarı alınır.
         // Diğer efektlerde taban, üç kanala birden uygulanır: kısık ışıkta ton kaymaz (kehribar zeytin yeşiline dönmez).
-        if (alreadyLinear) bright = Math.Pow(bright, 0.75);
-        else if (bright > 0) bright = 0.06 + 0.94 * bright;
-
-        return (r * bright, g * bright, b * bright);
+        if (alreadyLinear) return Math.Pow(bright, 0.75);
+        double floor = animated ? AnimatedFloor : 0.06;
+        return bright > 0 ? floor + (1 - floor) * bright : 0;
     }
+
+    /// <summary>
+    /// Windows'un varsayılan ~15 ms'lik saati kare aralıklarını 47-63 ms arasında oynatıyor, fanları yavaşlatıyordu.
+    /// Windows 11 pencere gizliyken hassas saati yok sayar; güç kısıtlaması da bu yüzden kapatılır.
+    /// </summary>
+    private static void UsePreciseClock()
+    {
+        try
+        {
+            timeBeginPeriod(1);
+            // ControlMask: EXECUTION_SPEED (1) | IGNORE_TIMER_RESOLUTION (4); StateMask 0 = ikisi de kapalı.
+            var state = new PowerThrottlingState { Version = 1, ControlMask = 1 | 4, StateMask = 0 };
+            bool ok = SetProcessInformation(GetCurrentProcess(), 4, ref state, Marshal.SizeOf<PowerThrottlingState>());
+            if (!ok) DiagLog.Write($"Timer throttling opt-out failed: {Marshal.GetLastWin32Error()}");
+        }
+        catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PowerThrottlingState { public uint Version, ControlMask, StateMask; }
+
+    [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint period);
+    [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PowerThrottlingState info, int size);
+
+    /// <summary>Göz parlaklığı doğrusal algılamaz; bu eğride her adım gözde eşit büyüklükte görünür.</summary>
+    private static double Fade(double x) => Math.Pow(0.3 + 0.7 * x, 2.2);
 
     private static (double, double, double) EvalFire(double ph)
     {
@@ -582,7 +648,7 @@ public sealed class SyncEngineService : IDisposable
         double d = Math.Abs(head - pos);
         d = Math.Min(d, 1.0 - d);
         double intensity = Math.Exp(-d * d * 26.0);
-        return Scale(c, 0.06 + 0.94 * intensity);
+        return Scale(c, Fade(intensity));
     }
 
     private static (double, double, double) EvalTwinkle((double R, double G, double B) c1, (double R, double G, double B) c2, double t, double pos)
@@ -596,7 +662,7 @@ public sealed class SyncEngineService : IDisposable
         double cyc = ((ph * 0.9) % 1.0 + 1.0) % 1.0;
         double p1 = Math.Exp(-Math.Pow((cyc - 0.15) / 0.055, 2));
         double p2 = 0.72 * Math.Exp(-Math.Pow((cyc - 0.30) / 0.06, 2));
-        return Scale(c, 0.08 + 0.92 * Math.Clamp(p1 + p2, 0, 1));
+        return Scale(c, Fade(Math.Clamp(p1 + p2, 0, 1)));
     }
 
     private static (double, double, double) EvalStorm(double t, double pos)

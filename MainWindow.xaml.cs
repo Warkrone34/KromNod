@@ -657,6 +657,9 @@ public partial class MainWindow : Window
             if (d != null) SetOwnColors(d, e.PrimaryHex, e.SecondaryHex, e.TertiaryHex);
         }
         EnsureColorEffect();
+        // Renkleri karıştıran efektlerde palet kendi rengini göstermez; uygulanınca sabit renge geçilir.
+        foreach (var p in _settings.State.Devices.Select(d => d.State).Append(_settings.State.GlobalState))
+            if (p.Effect is "dual_fade" or "tri_palette" or "twinkle" or "audio_pulse") p.Effect = "static";
     }
 
     /// <summary>Zone / group / palette actions. Returns true when state changed.</summary>

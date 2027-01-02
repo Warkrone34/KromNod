@@ -195,6 +195,9 @@ public partial class App : System.Windows.Application
 
         if (zones.Count == 0)
         {
+            // Açılışta SDK geç cevap verirse bölge listesi boş gelir; kayıtlı bölge varken toplu cihaz eklenirse
+            // aynı fana iki ayrı renk gider.
+            if (devices.Any(d => d.Protocol == "msi" && d.Address != "sdk")) return;
             if (aggregate == null)
                 devices.Insert(0, new UniversalLightDevice { Id = "msi-board", Name = board, Protocol = "msi", Address = "sdk", ZoneOrder = 0, Enabled = true, GroupId = "g-inner" });
             else if (aggregate.Name == "MSI Mystic Light") aggregate.Name = board;
